@@ -1,0 +1,76 @@
+# cell
+
+The primitive-cell jail: a single 41 KB binary that runs a command inside raw
+Linux kernel isolation — no daemon, no root, no runtime dependencies, no Docker.
+
+```
+cell run [flags] -- cmd [args...]
+```
+
+Measured on a 6.8 kernel laptop: **~8 ms per jail**, end to end (create,
+isolate, exec, reap). A Firecracker microVM sandbox takes 50–130 ms to create;
+a Docker container 300 ms–1 s.
+
+## What isolates the payload
+
+| Layer | Mechanism |
+|---|---|
+| filesystem | pivot_root onto a fresh tmpfs; host tree detached and unreachable — not merely hidden |
+| system dirs | `/usr` `/bin` `/lib` `/lib64` bind-mounted **read-only**; `/bin`-style symlinks replicated |
+| secrets | host files simply do not exist inside; environment scrubbed to a baseline (PATH/HOME/TERM), pass-through is opt-in per variable |
+| processes | own pid namespace — the payload is pid 1, no host process is visible or signalable |
+| network | own net namespace, loopback-only, loopback brought up; no external route at all |
+| syscalls | seccomp-bpf blocklist (EPERM): mount/pivot_root/chroot, module loading, kexec, bpf, perf, io_uring, keyctl, userfaultfd, the new mount API, and more; non-x86-64 ABIs killed (x32 bypass) |
+| devices | only null/zero/full/random/urandom, individually bound |
+| ipc/uts/cgroup | fresh namespaces; hostname set inside |
+| fd hygiene | inherited host fds are closed with close_range before exec — the payload gets exactly 0/1/2 |
+| privileges | no_new_privs, uid 0 inside mapped to the unprivileged host user outside |
+
+## Usage
+
+```
+cell run -- python3 script.py
+cell run --net host -- curl https://example.com      # opt into host networking
+cell run --bind ~/project:/work:rw --workdir /work -- make
+cell run --env GITHUB_TOKEN -- ./needs-the-token
+cell run --hostname builder -- bash
+```
+
+Flags: `--net none|host` · `--bind SRC:DST[:ro|rw]` · `--workdir PATH` ·
+`--env KEY` · `--env-set KEY=VALUE` · `--hostname NAME` · `--no-seccomp` · `--quiet`
+
+Exit codes: the payload's own status, or a typed startup failure —
+80 usage, 81 namespaces/uid-map, 82 rootfs, 83 bind, 84 pivot/seccomp, 85 exec.
+`cell --help-json` emits the machine-readable surface.
+
+## Design constraints
+
+- **rootless**: everything rides on unprivileged user namespaces; nothing needs sudo
+- **no runtime deps**: no runc, no bwrap, no Docker, no image pulls; system
+  binaries are projected from the host read-only
+- **evidence**: `tests/threat.sh` is a 20-check containment harness (escape
+  attempts, secret access, egress, fd leaks) that must stay green
+
+## Honest limitations (v0.1)
+
+- shared kernel with the host — this is containment for semi-trusted workloads,
+  not a hard boundary against a determined kernel-exploiting attacker (that is
+  what microVMs buy you, at 10–20× the startup cost)
+- no cgroup v2 resource limits yet (rootless delegation is host-dependent);
+  a fork bomb inside hurts the host user
+- no egress filtering: network is all-or-nothing (`--net none|host`)
+- no audit log yet; no landlock yet (pivot_root already covers fs, but
+  landlock would deepen rw-bind granularity)
+- x86-64 only (seccomp arch check kills everything else by design)
+
+## Build and test
+
+```
+./build.sh          # needs machin on PATH; produces build/cell
+./tests/threat.sh   # 20 containment checks
+```
+
+Source layout: `src/cell.src` (MFL CLI) + `src/shim.h` (the C syscall
+choreography, bound through machin's FFI) — the same split as runc's
+go/nsexec.c, one language for orchestration, C for the clone dance.
+See `docs/design.md`.

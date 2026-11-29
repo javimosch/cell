@@ -1,0 +1,118 @@
+extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_run() i64 }
+
+func usage() {
+	eprintln("cell — the primitive-cell jail: raw Linux namespaces, pivot_root, seccomp. No daemon, no root, no runtime deps.")
+	eprintln("")
+	eprintln("usage: cell run [flags] -- cmd [args...]")
+	eprintln("  --net none|host       network namespace (default none: loopback only)")
+	eprintln("  --bind SRC:DST[:ro|rw]  bind a host path into the jail (default ro)")
+	eprintln("  --workdir PATH        cwd inside the jail (default /)")
+	eprintln("  --env KEY             pass host env var KEY into the jail")
+	eprintln("  --env-set KEY=VALUE   set an env var inside the jail")
+	eprintln("  --hostname NAME       uts namespace hostname (default cell)")
+	eprintln("  --no-seccomp          do not install the syscall blocklist")
+	eprintln("  --quiet               no shim diagnostics on stderr")
+	eprintln("meta: cell --help | --help-json | version")
+}
+
+func help_json() {
+	println("{\"name\":\"cell\",\"usage\":\"cell run [flags] -- cmd [args...]\",\"stdout\":\"payload stdout passthrough\",\"stderr\":\"diagnostics + typed errors\",\"exit_codes\":{\"0..127\":\"payload exit status\",\"80\":\"usage error\",\"81\":\"namespace/uid-map failure\",\"82\":\"rootfs assembly failure\",\"83\":\"bind failure\",\"84\":\"pivot_root/seccomp failure\",\"85\":\"exec failure\"},\"flags\":{\"--net\":\"none|host (default none)\",\"--bind\":\"SRC:DST[:ro|rw] repeatable\",\"--workdir\":\"cwd inside jail\",\"--env\":\"KEY passthrough, repeatable\",\"--env-set\":\"KEY=VALUE, repeatable\",\"--hostname\":\"uts name (default cell)\",\"--no-seccomp\":\"disable syscall blocklist\",\"--quiet\":\"suppress shim diagnostics\"}}")
+}
+
+func fail_usage(msg) {
+	eprintln("cell: " + msg)
+	exit(80)
+}
+
+func main() {
+	argv := args()
+	if len(argv) < 2 { usage()  exit(80) }
+	if argv[1] == "--help" || argv[1] == "-h" { usage()  exit(0) }
+	if argv[1] == "--help-json" { help_json()  exit(0) }
+	if argv[1] == "version" || argv[1] == "--version" { println("cell 0.1.0")  exit(0) }
+	if argv[1] != "run" {
+		eprintln("cell: unknown command '" + argv[1] + "' — try cell --help")
+		exit(80)
+	}
+
+	cell_reset()
+	cell_opt_net(0)
+
+	// baseline environment first: the jail starts scrubbed, never inheriting
+	// host secrets. putenv applies in array order and later keys win, so user
+	// --env/--env-set values appended during flag parsing override these.
+	cell_add_env("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	cell_add_env("HOME=/root")
+	termv := env("TERM")
+	if termv != "" { cell_add_env("TERM=" + termv) }
+	langv := env("LANG")
+	if langv != "" { cell_add_env("LANG=" + langv) }
+
+	netmode := ""
+	cmdstart := 0
+	i := 2
+	for i < len(argv) {
+		a := argv[i]
+		if a == "--" {
+			cmdstart = i + 1
+			i = len(argv)
+		}
+		else if a == "--net" && i + 1 < len(argv) {
+			i = i + 1
+			netmode = argv[i]
+		}
+		else if a == "--bind" && i + 1 < len(argv) {
+			i = i + 1
+			parts := split(argv[i], ":")
+			if len(parts) < 2 { fail_usage("--bind needs SRC:DST[:ro|rw], got '" + argv[i] + "'") }
+			mode := "ro"
+			if len(parts) > 2 { mode = parts[2] }
+			if !has_prefix(parts[1], "/") { fail_usage("--bind DST must be absolute, got '" + parts[1] + "'") }
+			rw := 0
+			if mode == "rw" { rw = 1 }
+			else if mode != "ro" { fail_usage("--bind mode must be ro or rw, got '" + mode + "'") }
+			if cell_add_bind(parts[0], parts[1], rw) != 0 { fail_usage("too many binds") }
+		}
+		else if a == "--workdir" && i + 1 < len(argv) {
+			i = i + 1
+			cell_opt_workdir(argv[i])
+		}
+		else if a == "--env" && i + 1 < len(argv) {
+			i = i + 1
+			v := env(argv[i])
+			if v == "" { eprintln("cell: warning: env var " + argv[i] + " is empty or unset on the host") }
+			else { cell_add_env(argv[i] + "=" + v) }
+		}
+		else if a == "--env-set" && i + 1 < len(argv) {
+			i = i + 1
+			cell_add_env(argv[i])
+		}
+		else if a == "--hostname" && i + 1 < len(argv) {
+			i = i + 1
+			cell_opt_hostname(argv[i])
+		}
+		else if a == "--no-seccomp" { cell_opt_seccomp(0) }
+		else if a == "--quiet" { cell_opt_quiet(1) }
+		else if has_prefix(a, "--") { fail_usage("unknown flag '" + a + "'") }
+		else { fail_usage("expected '--' before the command, got '" + a + "'") }
+		i = i + 1
+	}
+
+	if netmode == "host" { cell_opt_net(1) }
+	else if netmode != "" && netmode != "none" { fail_usage("--net must be none or host, got '" + netmode + "'") }
+
+	if cmdstart == 0 || cmdstart >= len(argv) { fail_usage("no command — usage: cell run [flags] -- cmd [args...]") }
+
+	j := cmdstart
+	for j < len(argv) {
+		cell_add_arg(argv[j])
+		j = j + 1
+	}
+
+	rc := cell_run()
+	if rc < 0 {
+		stage := 0 - rc
+		exit(80 + stage)
+	}
+	exit(int(rc))
+}
