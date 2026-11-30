@@ -85,3 +85,38 @@ for hostile multi-tenant execution — that needs KVM. The honest comparison:
   above the runtime, not the runtime itself)
 - signal forwarding polish (SIGINT/SIGTERM reach the payload today through
   the process group, but parent-side forwarding is not explicit)
+
+
+## v0.2 lessons (2026-11-30)
+
+**Signals are the hard part of sandboxing, not namespaces.** Four findings,
+each proven by a failing test before the fix:
+
+1. pid-namespace init is signal-protected by the kernel: a payload without a
+   handler is unaffected even by a perfectly delivered SIGINT. Forwarding must
+   escalate to SIGKILL after a grace window.
+2. Interactive signal semantics target the process *group*, not the leader.
+   The child becomes a session leader at setup and forwarding uses
+   `kill(-pgid)`, so traps in `sh -c 'trap…; sleep'` style payloads fire
+   exactly as they would on a terminal.
+3. Ignored dispositions survive execve, and shells run background jobs with
+   SIGINT ignored — so a jail that doesn't reset dispositions hands every
+   payload a corrupted signal environment, and POSIX then *forbids* trapping
+   those signals. The child resets all dispositions and the mask before exec.
+4. Blocking waitpid stays free of polling cost; the escalation poll only runs
+   after a signal has actually been forwarded.
+
+**`memory.max` is not a memory cap on a host with swap.** The kernel reclaims
+into swap instead of OOM-killing. The cap only bites with `memory.swap.max=0`
+alongside. This cost a test cycle to learn.
+
+**Landlock's union semantics mean no exceptions.** Rules in one layer OR
+together, so "rw everywhere except .git" is inexpressible. The correct granular
+mechanism turned out to be the mount namespace itself: nested ro binds over rw
+trees, stronger than landlock for that case since the ro parent also blocks
+rename/unlink. Landlock remains as the opt-in `--strict-writes` layer for a
+different guarantee: writes only in declared areas, full stop.
+
+**Performance notes:** cgroup cleanup retries and waitpid polling cost 4×
+jail latency (33 ms) — fixed to ~4 ms by a blocking-waitpid fast path and
+cheap leaf cleanup. Measure after every "correctness" change.

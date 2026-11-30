@@ -14,6 +14,7 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <linux/landlock.h>
 #include <net/if.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -52,6 +53,10 @@ static struct {
 	int net;      /* 0 = isolated netns, 1 = share host net */
 	int seccomp;  /* 1 = install the blocklist (default) */
 	int quiet;    /* 1 = no stderr diagnostics from the shim */
+	int cgroup;   /* 1 = best-effort cgroup v2 limits (default) */
+	int strict_writes; /* 1 = landlock write-area enforcement (opt-in) */
+	long pids_max;
+	long mem_max;
 	char hostname[256];
 	char workdir[CELL_PATH];
 	char rootdir[CELL_PATH]; /* staging dir, created pre-clone */
@@ -66,6 +71,8 @@ static struct {
 static void cell_reset(void) {
 	memset(&cell_cfg, 0, sizeof cell_cfg);
 	cell_cfg.seccomp = 1;
+	cell_cfg.cgroup = 1;
+	cell_cfg.pids_max = 512;
 	strcpy(cell_cfg.hostname, "cell");
 	strcpy(cell_cfg.workdir, "/");
 }
@@ -73,6 +80,10 @@ static void cell_reset(void) {
 static void cell_opt_net(int mode) { cell_cfg.net = mode; }
 static void cell_opt_seccomp(int on) { cell_cfg.seccomp = on; }
 static void cell_opt_quiet(int on) { cell_cfg.quiet = on; }
+static void cell_opt_cgroup(int on) { cell_cfg.cgroup = on; }
+static void cell_opt_strict_writes(int on) { cell_cfg.strict_writes = on; }
+static void cell_opt_pids(long n) { cell_cfg.pids_max = n; }
+static void cell_opt_mem(long n) { cell_cfg.mem_max = n; }
 static void cell_opt_hostname(const char *s) {
 	snprintf(cell_cfg.hostname, sizeof cell_cfg.hostname, "%s", s);
 }
@@ -160,6 +171,8 @@ static void cell_bind_or_link(const char *host, const char *inner) {
 }
 
 #include "seccomp.h"
+#include "landlock.h"
+#include "cgroup.h"
 
 /* ---- the child: pid 1 of the jail ------------------------------------ */
 
@@ -180,6 +193,18 @@ static int cell_child(void *unused) {
 	}
 	close(cell_errpipe[0]);
 	cell_errpipe[1] = 3;
+
+	/* If the host parent dies without reaping us (SIGKILL, crash), the jail
+	   must not leak: ask the kernel to kill us when the parent dies. The
+	   parent-outlives-setup race is acceptable: the window is microseconds
+	   and the only casualty is a jail that never starts. */
+	prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+
+	/* Own session, own process group: signal forwarding targets the group,
+	   so Ctrl-C semantics match a terminal — every process in the jail gets
+	   the interrupt, not only pid 1. The host parent is not in this group. */
+	setsid();
+
 #ifdef SYS_close_range
 	if (syscall(SYS_close_range, 4, ~0u, 0) != 0)
 #endif
@@ -297,6 +322,27 @@ static int cell_child(void *unused) {
 		cell_die(CELL_STAGE_PIVOT, errno, "no_new_privs");
 	if (cell_cfg.seccomp) cell_install_seccomp();
 
+	if (cell_cfg.strict_writes) {
+		if (!cell_landlock_apply() && !cell_cfg.quiet)
+			fprintf(stderr, "cell: warning: kernel has no landlock — strict-writes off\n");
+	}
+
+	/* A payload must start with a sane signal environment no matter how cell
+	   itself was invoked: ignored dispositions survive execve (shells run
+	   background jobs with SIGINT/SIGQUIT ignored), and POSIX forbids a shell
+	   from trapping a signal it inherited as ignored — a jail that skips this
+	   silently breaks Ctrl-C handling for every payload. */
+	{
+		struct sigaction dfl;
+		memset(&dfl, 0, sizeof dfl);
+		dfl.sa_handler = SIG_DFL;
+		sigemptyset(&dfl.sa_mask);
+		for (int s = 1; s < 32; s++) sigaction(s, &dfl, NULL);
+		sigset_t none;
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+	}
+
 	clearenv();
 	for (int k = 0; k < cell_cfg.nenvs; k++)
 		putenv(cell_cfg.envs[k]);
@@ -312,6 +358,19 @@ static int cell_child(void *unused) {
 }
 
 /* ---- the parent: maps, sync, reap ------------------------------------ */
+
+static pid_t cell_host_child;
+static volatile sig_atomic_t cell_sigseen;
+
+/* Forward terminal signals to the jail init; kill is async-signal-safe.
+   pid-namespace init processes are signal-protected by the kernel: a payload
+   without a handler for the signal is unaffected — so the wait loop escalates
+   to SIGKILL after a grace window. SIGKILL always lands on a namespace init,
+   and its death makes the kernel kill every process in the namespace. */
+static void cell_forward(int sig) {
+	if (cell_host_child > 0 && cell_sigseen == 0) kill(-cell_host_child, sig);
+	cell_sigseen++;
+}
 
 static int cell_write_map(pid_t pid, const char *file, int inner, int outer) {
 	char path[128], line[64];
@@ -364,6 +423,22 @@ static long cell_run(void) {
 	}
 	close(cell_syncpipe[0]);
 
+	cell_host_child = pid;
+	cell_sigseen = 0;
+	struct sigaction sa;
+	memset(&sa, 0, sizeof sa);
+	sa.sa_handler = cell_forward;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
+	sigaction(SIGQUIT, &sa, NULL);
+
+	int enforced = CELL_CG_NONE;
+	if (cell_cfg.cgroup)
+		enforced = cell_cgroup_setup(pid, cell_cfg.pids_max, cell_cfg.mem_max, cell_cfg.quiet);
+	(void)enforced;
+
 	int mapfail = 0;
 	char p[128];
 	snprintf(p, sizeof p, "/proc/%d/setgroups", pid);
@@ -385,12 +460,30 @@ static long cell_run(void) {
 	close(cell_errpipe[1]);
 
 	int status = 0;
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+	/* No signal in flight: a plain blocking waitpid, zero polling cost — the
+	   common case stays as fast as v0.1. A forwarded signal interrupts it
+	   (EINTR) and only then does the grace-then-SIGKILL escalation poll. */
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR && cell_sigseen == 0) { }
+	if (cell_sigseen > 0) {
+		int ticks = 0;
+		for (;;) {
+			pid_t w = waitpid(pid, &status, WNOHANG);
+			if (w == pid || (w < 0 && errno != EINTR)) break;
+			if (ticks++ >= 50) { /* ~1s grace at 20ms/tick */
+				kill(pid, SIGKILL);
+				while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+				break;
+			}
+			usleep(20 * 1000);
+		}
+	}
 
 	char errbuf[160] = {0};
 	ssize_t en = read(cell_errpipe[0], errbuf, sizeof errbuf - 1);
 	close(cell_errpipe[0]);
 	rmdir(rootdir);
+	cell_cgroup_cleanup();
+	cell_host_child = 0;
 
 	if (en > 0) {
 		int stage = 0, err = 0;

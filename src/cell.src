@@ -1,4 +1,4 @@
-extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_run() i64 }
+extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_run() i64 }
 
 func usage() {
 	eprintln("cell — the primitive-cell jail: raw Linux namespaces, pivot_root, seccomp. No daemon, no root, no runtime deps.")
@@ -10,13 +10,17 @@ func usage() {
 	eprintln("  --env KEY             pass host env var KEY into the jail")
 	eprintln("  --env-set KEY=VALUE   set an env var inside the jail")
 	eprintln("  --hostname NAME       uts namespace hostname (default cell)")
+	eprintln("  --pids N              cgroup pids.max (default 512, 0 disables)")
+	eprintln("  --mem SIZE            cgroup memory cap, bytes or K/M/G suffix (default none)")
+	eprintln("  --no-cgroup           no cgroup resource limits")
+	eprintln("  --strict-writes       landlock: writes only in scratch areas + rw binds")
 	eprintln("  --no-seccomp          do not install the syscall blocklist")
 	eprintln("  --quiet               no shim diagnostics on stderr")
 	eprintln("meta: cell --help | --help-json | version")
 }
 
 func help_json() {
-	println("{\"name\":\"cell\",\"usage\":\"cell run [flags] -- cmd [args...]\",\"stdout\":\"payload stdout passthrough\",\"stderr\":\"diagnostics + typed errors\",\"exit_codes\":{\"0..127\":\"payload exit status\",\"80\":\"usage error\",\"81\":\"namespace/uid-map failure\",\"82\":\"rootfs assembly failure\",\"83\":\"bind failure\",\"84\":\"pivot_root/seccomp failure\",\"85\":\"exec failure\"},\"flags\":{\"--net\":\"none|host (default none)\",\"--bind\":\"SRC:DST[:ro|rw] repeatable\",\"--workdir\":\"cwd inside jail\",\"--env\":\"KEY passthrough, repeatable\",\"--env-set\":\"KEY=VALUE, repeatable\",\"--hostname\":\"uts name (default cell)\",\"--no-seccomp\":\"disable syscall blocklist\",\"--quiet\":\"suppress shim diagnostics\"}}")
+	println("{\"name\":\"cell\",\"usage\":\"cell run [flags] -- cmd [args...]\",\"stdout\":\"payload stdout passthrough\",\"stderr\":\"diagnostics + typed errors\",\"exit_codes\":{\"0..127\":\"payload exit status\",\"80\":\"usage error\",\"81\":\"namespace/uid-map failure\",\"82\":\"rootfs assembly failure\",\"83\":\"bind failure\",\"84\":\"pivot_root/seccomp failure\",\"85\":\"exec failure\"},\"flags\":{\"--net\":\"none|host (default none)\",\"--bind\":\"SRC:DST[:ro|rw] repeatable\",\"--workdir\":\"cwd inside jail\",\"--env\":\"KEY passthrough, repeatable\",\"--env-set\":\"KEY=VALUE, repeatable\",\"--hostname\":\"uts name (default cell)\",\"--pids\":\"cgroup pids.max default 512\",\"--mem\":\"cgroup memory cap\",\"--no-cgroup\":\"disable cgroup limits\",\"--strict-writes\":\"landlock write-area enforcement\",\"--no-seccomp\":\"disable syscall blocklist\",\"--quiet\":\"suppress shim diagnostics\"}}")
 }
 
 func fail_usage(msg) {
@@ -91,6 +95,21 @@ func main() {
 			i = i + 1
 			cell_opt_hostname(argv[i])
 		}
+		else if a == "--pids" && i + 1 < len(argv) {
+			i = i + 1
+			cell_opt_pids(parse_int(argv[i]))
+		}
+		else if a == "--mem" && i + 1 < len(argv) {
+			i = i + 1
+			ms := argv[i]
+			mult := 1
+			if has_suffix(ms, "K") || has_suffix(ms, "k") { mult = 1024  ms = substr(ms, 0, len(ms) - 1) }
+			if has_suffix(ms, "M") || has_suffix(ms, "m") { mult = 1048576  ms = substr(ms, 0, len(ms) - 1) }
+			if has_suffix(ms, "G") || has_suffix(ms, "g") { mult = 1073741824  ms = substr(ms, 0, len(ms) - 1) }
+			cell_opt_mem(parse_int(ms) * mult)
+		}
+		else if a == "--no-cgroup" { cell_opt_cgroup(0) }
+		else if a == "--strict-writes" { cell_opt_strict_writes(1) }
 		else if a == "--no-seccomp" { cell_opt_seccomp(0) }
 		else if a == "--quiet" { cell_opt_quiet(1) }
 		else if has_prefix(a, "--") { fail_usage("unknown flag '" + a + "'") }

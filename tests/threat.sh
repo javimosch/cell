@@ -117,6 +117,82 @@ check "hostname-cell" "cell" "$out"
 out=$($CELL run -- sh -c 'unshare --mount true 2>&1; echo nested-ok' 2>/dev/null | grep -c nested-ok)
 check "nested-unshare-survives" "1" "$out"
 
+
+# 21. cgroup pids limit: spawning beyond the cap fails inside
+out=$($CELL run --pids 20 -- sh -c 'for i in $(seq 30); do (sleep 0.1) & done; echo loop-done' 2>&1 | grep -ci fork)
+check "cgroup-pids-limit" "1" "$out"
+
+# 22. cgroup memory limit: real memory pressure beyond the cap dies
+$CELL run --mem 50M -- python3 -c 'x = b"A" * (200*1024*1024)' >/dev/null 2>&1
+rc=$?
+[ "$rc" -ne 0 ] && rc=killed
+check "cgroup-mem-limit" "killed" "$rc"
+
+# 23. memory within the cap works
+out=$($CELL run --mem 100M -- python3 -c 'x = b"A" * (40*1024*1024); print("within-ok")' 2>/dev/null)
+check "cgroup-mem-within" "within-ok" "$out"
+
+# 24. graceful signal forwarding: the payload's own trap runs
+$CELL run -- sh -c 'trap "echo trap-ran; exit 0" INT; sleep 60' >/tmp/cell-trap-out 2>/dev/null &
+tpid=$!
+sleep 0.6
+kill -INT $tpid 2>/dev/null
+wait $tpid 2>/dev/null
+out=$(cat /tmp/cell-trap-out 2>/dev/null)
+rm -f /tmp/cell-trap-out
+check "signal-forward-graceful" "trap-ran" "$out"
+
+# 25. escalation: a handlerless payload is killed within the grace window
+start=$(date +%s%N)
+$CELL run -- sleep 60 >/dev/null 2>&1 &
+tpid=$!
+sleep 0.5
+kill -INT $tpid 2>/dev/null
+wait $tpid 2>/dev/null
+rc=$?
+end=$(date +%s%N)
+ms=$(( (end - start) / 1000000 ))
+[ "$rc" -ge 130 ] && [ "$ms" -lt 4000 ] && rc=escalated
+check "signal-escalation" "escalated" "$rc"
+
+# 26. orphan kill: backgrounded payload children die with the jail
+# (pattern constructed indirectly so this harness's own cmdline never matches)
+N=7761
+$CELL run -- sh -c "sleep $N & exit 0" >/dev/null 2>&1
+sleep 0.4
+if pgrep -x sleep -a 2>/dev/null | grep -q " $N"; then out=alive; else out=dead; fi
+check "orphan-kill" "dead" "$out"
+
+# 27. parent death: SIGKILL the cell parent, the jail must die with it
+M=7762
+$CELL run -- sh -c "sleep $M" >/dev/null 2>&1 &
+tpid=$!
+sleep 0.6
+kill -9 $tpid 2>/dev/null
+sleep 0.5
+if pgrep -x sleep -a 2>/dev/null | grep -q " $M"; then out=alive; else out=dead; fi
+check "parent-death-kills-jail" "dead" "$out"
+
+# 28. strict-writes: landlock blocks writes outside declared areas
+out=$($CELL run --strict-writes -- sh -c 'echo x > /etc/evil' 2>&1 | grep -ci denied)
+check "strict-writes-etc-denied" "1" "$out"
+
+# 29. strict-writes: scratch areas still writable
+out=$($CELL run --strict-writes -- sh -c 'echo x > /tmp/f && echo writable' 2>/dev/null)
+check "strict-writes-tmp-ok" "writable" "$out"
+
+# 30. strict-writes: rw binds stay writable
+mkdir -p /tmp/cell-swtest
+out=$($CELL run --strict-writes --bind /tmp/cell-swtest:/work:rw -- sh -c 'echo x > /work/f && echo bind-ok' 2>/dev/null)
+rm -rf /tmp/cell-swtest
+check "strict-writes-bind-ok" "bind-ok" "$out"
+
+# 31. nested ro-bind protects .git inside an rw workdir
+mkdir -p /tmp/cell-proj/.git /tmp/cell-proj/src
+out=$($CELL run --bind /tmp/cell-proj:/work:rw --bind /tmp/cell-proj/.git:/work/.git:ro -- sh -c 'echo x > /work/.git/pwned' 2>&1 | grep -ci read-only)
+rm -rf /tmp/cell-proj
+check "nested-ro-bind-git" "1" "$out"
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
