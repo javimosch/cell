@@ -150,3 +150,32 @@ audit record's outcome field is the unambiguous source, documented in the
 guide. Conformance checked with cli-spec-conformance: output + guide specs all
 pass; the daemon spec is intentionally out of scope (a daemon is a permanent
 non-goal).
+
+## v0.4: mediated egress (2026-11-30)
+
+The architecture owes everything to the machina kvm-egress coordination note:
+no packet or TCP code, because cell is a namespace jail rather than a VM. The
+jailed child creates a TCP listener on loopback inside the private netns and
+passes it to the host parent over a unix socketpair (SCM_RIGHTS) before
+close_range and exec. The socket object lives in the jail's netns — payloads
+connect to it — but the parent accepts, so the proxy and its policy run
+outside the sandbox with no in-jail process at all. cell_run split into
+cell_spawn/cell_wait so the proxy runs concurrently with the payload.
+
+Policy correctness rests on resolve-once-dial-literal: the C shim resolves
+the CONNECT host (getaddrinfo FFI, packed IPv4 over the existing type
+channel), machin checks the address against the private-range policy, then
+dials the literal — no second resolution, no DNS rebinding window. The second
+block is structural rather than a firewall: the netns itself has no other
+path. Which is why the harness mattering story of v0.4 is that CLONE_NEWNET
+was gated on net==0 only — proxy mode shared the host network entirely, and
+only the harness's loopback test caught it. The bug never shipped.
+
+Known seams, all documented rather than hidden: byte counts are lower bounds
+(forward-mode request bytes precede the pumps; a relay goroutine can leak to
+its 300 s timeout because close() does not wake a blocked read in machin
+0.148 — the exact finding in machina's machin-support note, fixed when
+sock_shutdown lands); egress records race the reaper, so the parent grants a
+2 s grace for in-flight connections; CONNECT tunnels are TLS-end-to-end
+opaque, so credential brokerage needs a different design — a plain local
+endpoint the parent upgrades, which is the v0.5-shaped question.

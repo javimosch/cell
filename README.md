@@ -40,9 +40,32 @@ cell run --env GITHUB_TOKEN -- ./needs-the-token
 cell run --hostname builder -- bash
 ```
 
-Flags: `--net none|host` · `--bind SRC:DST[:ro|rw]` · `--workdir PATH` ·
+Flags: `--net none|host|proxy` · `--bind SRC:DST[:ro|rw]` · `--workdir PATH` ·
 `--env KEY` · `--env-set KEY=VALUE` · `--hostname NAME` · `--pids N` · `--mem SIZE` ·
-`--no-cgroup` · `--strict-writes` · `--no-seccomp` · `--quiet`
+`--no-cgroup` · `--strict-writes` · `--no-seccomp` · `--egress-allow HOST` ·
+`--egress-only HOST` · `--proxy-port N` · `--audit PATH` · `--no-audit` · `--quiet`
+
+## Mediated egress (`--net proxy`)
+
+The middle ground between no network and host network: the jail keeps its
+private loopback-only namespace, but the child creates a TCP listener inside it
+and passes the fd to the host parent before exec (SCM_RIGHTS). The payload's
+proxy environment points at that listener; the parent — outside the sandbox —
+accepts it and runs a CONNECT + plain-HTTP forward proxy in machin.
+
+Policy is applied to the resolved IPv4, which is then dialed literally: no
+second resolution, so DNS rebinding has no window. Private, loopback,
+link-local, CGNAT, multicast ranges are denied by default — the proxy cannot
+be used as a bridge into host loopback or LAN services (SSRF). `--egress-allow`
+punctures exceptions, `--egress-only` restricts to a named set. Every
+connection decision is an audit record: host, ip, port, action, byte counts.
+
+Limits: proxy-unaware programs get nothing (that is the point); no arbitrary
+TCP/UDP; CONNECT tunnels TLS end-to-end so the proxy cannot inspect or inject
+inside TLS — credential brokerage is a different design (a plain local endpoint
+the parent upgrades); a relay goroutine can leak up to its 300 s socket timeout
+because machin close() does not wake a blocked read (fixed upstream when
+`sock_shutdown` lands).
 
 Granular write control inside a workdir needs no special machinery: nest binds —
 `--bind ~/proj:/work:rw --bind ~/proj/.git:/work/.git:ro` makes code writable
@@ -68,10 +91,11 @@ launch is evidence. Environment variable *values* never appear, only key names.
 - **rootless**: everything rides on unprivileged user namespaces; nothing needs sudo
 - **no runtime deps**: no runc, no bwrap, no Docker, no image pulls; system
   binaries are projected from the host read-only
-- **evidence**: `tests/threat.sh` is a 39-check containment harness (escape
-  attempts, secret access, egress, fd leaks, audit integrity) that must stay green
+- **evidence**: `tests/threat.sh` is a 48-check containment harness (escape
+  attempts, secret access, egress policy and SSRF, fd leaks, audit integrity)
+  that must stay green
 
-## Honest limitations (v0.3)
+## Honest limitations (v0.4)
 
 - shared kernel with the host — this is containment for semi-trusted workloads,
   not a hard boundary against a determined kernel-exploiting attacker (that is
@@ -79,7 +103,7 @@ launch is evidence. Environment variable *values* never appear, only key names.
 - cgroup limits are best-effort: they need a writable cgroup v2 delegation
   (fine on systemd desktops, often absent on servers) and cell warns rather
   than silently claiming enforcement
-- no egress filtering: network is all-or-nothing (`--net none|host`)
+- egress mediation covers proxy-aware HTTP/HTTPS only; no arbitrary TCP/UDP/DNS
 - x86-64 only (seccomp arch check kills everything else by design)
 
 ## Build and test

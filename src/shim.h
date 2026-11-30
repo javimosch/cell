@@ -16,6 +16,8 @@
 #include <linux/seccomp.h>
 #include <linux/landlock.h>
 #include <net/if.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -38,6 +40,9 @@
 
 static int cell_errpipe[2];
 static int cell_syncpipe[2];
+static int cell_fdpipe[2]; /* unix socketpair: child passes the proxy listener fd */
+
+#include "netproxy.h"
 
 /* Report a setup failure to the host-side parent, then die. Never returns. */
 static void cell_die(int stage, int err, const char *what) {
@@ -128,6 +133,32 @@ static int cell_child(void *unused) {
 	   the interrupt, not only pid 1. The host parent is not in this group. */
 	setsid();
 
+	/* Network setup must happen before close_range: the listener fd is
+	   passed to the parent and then closed here, and the ioctl socket used
+	   for loopback is disposable. In proxy mode a failure is fatal — the
+	   user asked for egress and a silent fallback to no network would be a
+	   dishonest enforcement claim. */
+	if (cell_cfg.net != 1) cell_lo_up();
+	if (cell_cfg.net == 2) {
+		int lfd = socket(AF_INET, SOCK_STREAM, 0);
+		if (lfd < 0) cell_die(CELL_STAGE_ROOTFS, errno, "proxy socket");
+		int one = 1;
+		setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+		struct sockaddr_in pa;
+		memset(&pa, 0, sizeof pa);
+		pa.sin_family = AF_INET;
+		pa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		pa.sin_port = htons((unsigned short)cell_cfg.proxy_port);
+		if (bind(lfd, (struct sockaddr *)&pa, sizeof pa) != 0)
+			cell_die(CELL_STAGE_ROOTFS, errno, "proxy bind");
+		if (listen(lfd, 64) != 0)
+			cell_die(CELL_STAGE_ROOTFS, errno, "proxy listen");
+		if (cell_send_fd(cell_fdpipe[1], lfd) != 0)
+			cell_die(CELL_STAGE_ROOTFS, errno, "proxy fd pass");
+		close(lfd); /* the parent's copy keeps the socket object alive */
+		close(cell_fdpipe[1]);
+	}
+
 #ifdef SYS_close_range
 	if (syscall(SYS_close_range, 4, ~0u, 0) != 0)
 #endif
@@ -167,6 +198,14 @@ static int cell_child(void *unused) {
 	if (lstat("/etc/alternatives", &st) == 0 && S_ISDIR(st.st_mode)) {
 		cell_mkdir(CELL_INNER("/etc/alternatives"), 0755);
 		cell_bind("/etc/alternatives", CELL_INNER("/etc/alternatives"), 0);
+	}
+	/* The public CA bundle: TLS payloads need it, and it is the one part of
+	   /etc that is definitionally non-secret. certs/ symlinks point into
+	   /usr/share/ca-certificates, already covered by the read-only /usr. */
+	if (lstat("/etc/ssl/certs", &st) == 0 && S_ISDIR(st.st_mode)) {
+		cell_mkdir(CELL_INNER("/etc/ssl"), 0755);
+		cell_mkdir(CELL_INNER("/etc/ssl/certs"), 0755);
+		cell_bind("/etc/ssl/certs", CELL_INNER("/etc/ssl/certs"), 0);
 	}
 
 	/* A minimal, non-secret /etc. */
@@ -225,22 +264,6 @@ static int cell_child(void *unused) {
 
 	sethostname(cell_cfg.hostname, strlen(cell_cfg.hostname));
 
-	/* Loopback up in the isolated netns: localhost-only networking is safe
-	   (the namespace is private) and countless payloads need it. */
-	if (cell_cfg.net == 0) {
-		int s = socket(AF_INET, SOCK_DGRAM, 0);
-		if (s >= 0) {
-			struct ifreq ifr;
-			memset(&ifr, 0, sizeof ifr);
-			snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "lo");
-			if (ioctl(s, SIOCGIFFLAGS, &ifr) == 0) {
-				ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
-				ioctl(s, SIOCSIFFLAGS, &ifr);
-			}
-			close(s);
-		}
-	}
-
 	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		cell_die(CELL_STAGE_PIVOT, errno, "no_new_privs");
 	if (cell_cfg.seccomp) cell_install_seccomp();
@@ -298,171 +321,4 @@ static int cell_child(void *unused) {
 	return 127; /* unreachable */
 }
 
-/* ---- the parent: maps, sync, reap ------------------------------------ */
-
-static pid_t cell_host_child;
-static volatile sig_atomic_t cell_sigseen;
-
-/* Forward terminal signals to the jail init; kill is async-signal-safe.
-   pid-namespace init processes are signal-protected by the kernel: a payload
-   without a handler for the signal is unaffected — so the wait loop escalates
-   to SIGKILL after a grace window. SIGKILL always lands on a namespace init,
-   and its death makes the kernel kill every process in the namespace. */
-static void cell_forward(int sig) {
-	if (cell_host_child > 0 && cell_sigseen == 0) kill(-cell_host_child, sig);
-	cell_sigseen++;
-}
-
-static int cell_write_map(pid_t pid, const char *file, int inner, int outer) {
-	char path[128], line[64];
-	snprintf(path, sizeof path, "/proc/%d/%s", pid, file);
-	snprintf(line, sizeof line, "%d %d 1", inner, outer);
-	int fd = open(path, O_WRONLY);
-	if (fd < 0) return -1;
-	int ok = write(fd, line, strlen(line)) > 0 ? 0 : -1;
-	close(fd);
-	return ok;
-}
-
-/* Run the jail. Blocks until the payload exits. Returns the payload's exit
-   status (0..255), or -(stage) when the jail itself failed before exec; the
-   child's error detail is printed to stderr in that case. */
-static long cell_run(void) {
-	if (cell_cfg.nargs == 0) {
-		fprintf(stderr, "cell: no command\n");
-		return -100;
-	}
-	const char *tmpbase = getenv("TMPDIR");
-	char base[CELL_PATH];
-	snprintf(base, sizeof base, "%s", (tmpbase && *tmpbase) ? tmpbase : "/tmp");
-	/* mkdtemp needs the template mutable in one buffer */
-	char rootdir[CELL_PATH];
-	snprintf(rootdir, sizeof rootdir, "%s/cell-XXXXXX", base);
-	if (!mkdtemp(rootdir)) {
-		fprintf(stderr, "cell: mkdtemp: %s\n", strerror(errno));
-		return -100;
-	}
-	snprintf(cell_cfg.rootdir, sizeof cell_cfg.rootdir, "%s", rootdir);
-
-	if (pipe(cell_syncpipe) != 0 || pipe(cell_errpipe) != 0) {
-		fprintf(stderr, "cell: pipe: %s\n", strerror(errno));
-		return -100;
-	}
-	fcntl(cell_errpipe[1], F_SETFD, FD_CLOEXEC);
-
-	static char child_stack[2 * 1024 * 1024];
-	int flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC |
-		CLONE_NEWUTS | CLONE_NEWCGROUP | SIGCHLD;
-	if (cell_cfg.net == 0) flags |= CLONE_NEWNET;
-
-	pid_t pid = clone(cell_child, child_stack + sizeof child_stack, flags, NULL);
-	if (pid < 0) {
-		fprintf(stderr, "cell: clone: %s (unprivileged user namespaces unavailable?)\n",
-			strerror(errno));
-		rmdir(rootdir);
-		return -(CELL_STAGE_MAP);
-	}
-	close(cell_syncpipe[0]);
-
-	cell_host_child = pid;
-	cell_sigseen = 0;
-	struct sigaction sa;
-	memset(&sa, 0, sizeof sa);
-	sa.sa_handler = cell_forward;
-	sigemptyset(&sa.sa_mask);
-	sigaction(SIGINT, &sa, NULL);
-	sigaction(SIGTERM, &sa, NULL);
-	sigaction(SIGHUP, &sa, NULL);
-	sigaction(SIGQUIT, &sa, NULL);
-
-	int enforced = CELL_CG_NONE;
-	if (cell_cfg.cgroup)
-		enforced = cell_cgroup_setup(pid, cell_cfg.pids_max, cell_cfg.mem_max, cell_cfg.quiet);
-	(void)enforced;
-
-	int mapfail = 0;
-	char p[128];
-	snprintf(p, sizeof p, "/proc/%d/setgroups", pid);
-	int sg = open(p, O_WRONLY);
-	if (sg >= 0) {
-		if (write(sg, "deny", 4) < 0) mapfail = 1;
-		close(sg);
-	}
-	/* no setgroups file: pre-3.19 kernel semantics, nothing to deny */
-	if (!mapfail && cell_write_map(pid, "uid_map", 0, (int)getuid()) != 0) mapfail = 1;
-	if (!mapfail && cell_write_map(pid, "gid_map", 0, (int)getgid()) != 0) mapfail = 1;
-	if (mapfail) {
-		kill(pid, SIGKILL);
-		fprintf(stderr, "cell: uid/gid map failed\n");
-	} else {
-		if (write(cell_syncpipe[1], "x", 1) != 1) { /* child will die on read */ }
-	}
-	close(cell_syncpipe[1]);
-	close(cell_errpipe[1]);
-
-	struct timespec t0, t1;
-	clock_gettime(CLOCK_MONOTONIC, &t0);
-
-	int status = 0;
-	/* No signal in flight: a plain blocking waitpid, zero polling cost — the
-	   common case stays as fast as v0.1. A forwarded signal interrupts it
-	   (EINTR) and only then does the grace-then-SIGKILL escalation poll. */
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR && cell_sigseen == 0) { }
-	if (cell_sigseen > 0) {
-		int ticks = 0;
-		for (;;) {
-			pid_t w = waitpid(pid, &status, WNOHANG);
-			if (w == pid || (w < 0 && errno != EINTR)) break;
-			if (ticks++ >= 50) { /* ~1s grace at 20ms/tick */
-				kill(pid, SIGKILL);
-				while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
-				break;
-			}
-			usleep(20 * 1000);
-		}
-	}
-	clock_gettime(CLOCK_MONOTONIC, &t1);
-	long dur_ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
-
-	char errbuf[160] = {0};
-	ssize_t en = read(cell_errpipe[0], errbuf, sizeof errbuf - 1);
-	close(cell_errpipe[0]);
-	rmdir(rootdir);
-	cell_cgroup_cleanup();
-	cell_host_child = 0;
-
-	/* errpipe protocol: a leading letter is the pre-exec status byte (the
-	   landlock state for the audit record); anything starting with a digit
-	   is a cell_die failure message. EOF means exec succeeded. */
-	int landlock_state = 0;
-	ssize_t pos = 0;
-	if (en > 0 && (errbuf[0] == 'N' || errbuf[0] == 'A' || errbuf[0] == 'U')) {
-		landlock_state = errbuf[0] == 'A' ? 1 : errbuf[0] == 'U' ? 2 : 0;
-		pos = 1;
-	}
-
-	long outcome;
-	if (en > pos) {
-		int stage = 0, err = 0;
-		char what[128] = {0};
-		sscanf(errbuf + pos, "%d:%d:%127s", &stage, &err, what);
-		if (!cell_cfg.quiet)
-			fprintf(stderr, "cell: setup failed at stage %d: %s: %s\n",
-				stage, what, strerror(err));
-		outcome = -(long)stage;
-	} else if (mapfail) {
-		outcome = -(long)CELL_STAGE_MAP;
-	} else if (WIFEXITED(status)) {
-		outcome = (long)WEXITSTATUS(status);
-	} else if (WIFSIGNALED(status)) {
-		outcome = 256 + (long)WTERMSIG(status);
-	} else {
-		outcome = -100;
-	}
-
-	cell_audit_write(enforced, landlock_state, outcome, dur_ms);
-
-	if (outcome < 0) return outcome;
-	if (outcome >= 256) return 128 + (outcome - 256);
-	return outcome;
-}
+#include "parent.h"

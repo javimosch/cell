@@ -26,7 +26,8 @@ struct cell_bind {
 };
 
 static struct {
-	int net;      /* 0 = isolated netns, 1 = share host net */
+	int net;      /* 0 = isolated netns, 1 = share host net, 2 = isolated + parent CONNECT proxy */
+	int proxy_port; /* loopback port the in-netns listener binds in proxy mode */
 	int seccomp;  /* 1 = install the blocklist (default) */
 	int quiet;    /* 1 = no stderr diagnostics from the shim */
 	int cgroup;   /* 1 = best-effort cgroup v2 limits (default) */
@@ -52,6 +53,7 @@ static void cell_reset(void) {
 	cell_cfg.pids_max = 512;
 	strcpy(cell_cfg.hostname, "cell");
 	strcpy(cell_cfg.workdir, "/");
+	cell_cfg.proxy_port = 8118;
 }
 
 static void cell_opt_net(int mode) { cell_cfg.net = mode; }
@@ -70,6 +72,7 @@ static void cell_opt_workdir(const char *s) {
 static void cell_opt_audit(const char *s) {
 	snprintf(cell_cfg.audit_path, sizeof cell_cfg.audit_path, "%s", s);
 }
+static void cell_opt_proxy_port(long n) { cell_cfg.proxy_port = (int)n; }
 
 static int cell_add_bind(const char *src, const char *dst, int rw) {
 	if (cell_cfg.nbinds >= CELL_MAX_BINDS) return -1;

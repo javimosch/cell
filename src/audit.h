@@ -136,7 +136,7 @@ static void cell_audit_write(int cg, int landlock, long outcome, long dur_ms) {
 	char ts[32];
 	strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tmv);
 
-	n += snprintf(buf + n, (size_t)(cap - n), "{\"ts\":\"%s\",\"v\":\"%s\",\"pid\":%ld,",
+	n += snprintf(buf + n, (size_t)(cap - n), "{\"type\":\"run\",\"ts\":\"%s\",\"v\":\"%s\",\"pid\":%ld,",
 		ts, CELL_VERSION, (long)getpid());
 
 	/* argv as a JSON array */
@@ -230,4 +230,20 @@ static void cell_audit_write(int cg, int landlock, long outcome, long dur_ms) {
 fail:
 	if (!cell_cfg.quiet)
 		fprintf(stderr, "cell: warning: audit record not written to %s\n", cell_cfg.audit_path);
+}
+
+/* Append one already-formed JSON line to the audit log — the egress proxy in
+   machin uses this for per-connection records, so run and egress evidence
+   share one file, one format, one write path. The line must not contain a
+   newline; one is added. Returns 0, or -1 when auditing is off or the write
+   failed — the caller decides whether that matters (it never should). */
+static int cell_audit_line(const char *s) {
+	if (cell_cfg.audit_path[0] == 0) return -1;
+	cell_mkdirp_for(cell_cfg.audit_path);
+	int fd = open(cell_cfg.audit_path, O_WRONLY | O_APPEND | O_CREAT, 0644);
+	if (fd < 0) return -1;
+	long n = (long)strlen(s);
+	int ok = write(fd, s, (size_t)n) == n && write(fd, "\n", 1) == 1 ? 0 : -1;
+	close(fd);
+	return ok;
 }

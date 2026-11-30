@@ -1,0 +1,247 @@
+// ---- egress proxy (net=proxy) ------------------------------------------
+// The payload's only network path is loopback; the listener it connects to is
+// accepted here, outside the sandbox. Policy is applied to the resolved IPv4,
+// which is then dialed literally — no second resolution, no rebinding window.
+
+var g_egress_allow = []string{}
+var g_egress_only = []string{}
+var g_proxy_active = 0
+
+func ip_parts(ip) (a, b) {
+	a = int(ip / 16777216)
+	b = int((ip % 16777216) / 65536)
+}
+
+func ip_str(ip) (s) {
+	a := int(ip / 16777216)
+	b := int((ip % 16777216) / 65536)
+	c := int((ip % 65536) / 256)
+	d := int(ip % 256)
+	s = str(a) + "." + str(b) + "." + str(c) + "." + str(d)
+}
+
+func ip_private(ip) (priv) {
+	a := int(ip / 16777216)
+	b := int((ip % 16777216) / 65536)
+	priv = 0
+	if a == 10 { priv = 1 }
+	if a == 127 { priv = 1 }
+	if a == 0 { priv = 1 }
+	if a >= 224 { priv = 1 }
+	if a == 172 && b >= 16 && b <= 31 { priv = 1 }
+	if a == 192 && b == 168 { priv = 1 }
+	if a == 169 && b == 254 { priv = 1 }
+	if a == 100 && b >= 64 && b <= 127 { priv = 1 }
+}
+
+func host_listed(host, ipstr, list) (found) {
+	found = 0
+	for _, h := range list {
+		if h == host || h == ipstr { found = 1 }
+	}
+}
+
+// parse a dotted-quad literal into the packed form, or -1
+func ip_parse(s) (ip) {
+	ip = -1
+	parts := split(s, ".")
+	if len(parts) == 4 {
+		ok := 1
+		vals := []int{}
+		for _, p := range parts {
+			v := parse_int(p)
+			if v < 0 || v > 255 { ok = 0 }
+			if len(p) == 0 { ok = 0 }
+			dig := 0
+			k := 0
+			for k < len(p) {
+				c := substr(p, k, k + 1)
+				if c >= "0" && c <= "9" { dig = dig + 1 }
+				k = k + 1
+			}
+			if dig != len(p) { ok = 0 }
+			vals = append(vals, v)
+		}
+		if ok == 1 { ip = vals[0] * 16777216 + vals[1] * 65536 + vals[2] * 256 + vals[3] }
+	}
+}
+
+// pump copies one direction of the tunnel. arena per read: a long-lived relay
+// goroutine otherwise keeps every read buffer (machin-support finding).
+func pump(src, dst, done, tag) {
+	n := 0
+	more := 1
+	for more == 1 {
+		arena {
+			b := read_bytes(src)
+			if len(b) == 0 { more = 0 }
+			else {
+				write_bytes(dst, b)
+				n = n + len(b)
+			}
+		}
+	}
+	done <- tag + ":" + str(n)
+}
+
+func egress_audit(host, ipstr, port, action, c2u, u2c, dur, note) {
+	ts := time_format_utc(now(), "%Y-%m-%dT%H:%M:%SZ")
+	line := "{\"type\":\"egress\",\"ts\":\"" + ts + "\",\"host\":\"" + jesc(host) + "\",\"ip\":\"" + ipstr + "\",\"port\":" + str(port) + ",\"action\":\"" + action + "\",\"bytes_c2u\":" + str(c2u) + ",\"bytes_u2c\":" + str(u2c) + ",\"duration_ms\":" + str(dur) + note + "}"
+	cell_audit_line(line)
+}
+
+func proxy_deny(c, host, ipstr, port, action) {
+	write(c, "HTTP/1.1 403 Forbidden\r\nx-cell: " + action + "\r\n\r\n")
+	egress_audit(host, ipstr, port, action, 0, 0, 0, "")
+	close(c)
+}
+
+func proxy_conn(c) {
+	g_proxy_active = g_proxy_active + 1
+	proxy_conn_inner(c)
+	g_proxy_active = g_proxy_active - 1
+}
+
+func proxy_conn_inner(c) {
+	socket_timeout(c, 300000)
+	t0 := now_ms()
+	hdr := bytes("")
+	needle := bytes("\r\n\r\n")
+	pos := 0 - 1
+	for pos < 0 && len(hdr) < 8192 {
+		chunk := read_bytes(c)
+		if len(chunk) == 0 { close(c)  return }
+		hdr = bytes_concat(hdr, chunk)
+		pos = bytes_index(hdr, needle, 0)
+	}
+	if pos < 0 { close(c)  return }
+	head := bytes_str(bytes_sub(hdr, 0, pos))
+	rest := bytes_sub(hdr, pos + 4, len(hdr))
+	lines := split(head, "\r\n")
+	parts := split(lines[0], " ")
+	if len(parts) < 3 {
+		write(c, "HTTP/1.1 400 Bad Request\r\n\r\n")
+		close(c)
+		return
+	}
+	// two shapes: CONNECT host:port (https tunneling) and the absolute-URI
+	// form every proxy-aware client uses for plain http. Forward mode rewrites
+	// the request line to origin form; the bytes after are relayed verbatim,
+	// so keep-alive pipelining survives without any parsing.
+	method := parts[0]
+	host := ""
+	port := 443
+	rewrite := ""
+	if method == "CONNECT" {
+		hp := split(parts[1], ":")
+		if len(hp) != 2 {
+			write(c, "HTTP/1.1 400 Bad Request\r\n\r\n")
+			close(c)
+			return
+		}
+		host = hp[0]
+		port = parse_int(hp[1])
+	} else {
+		uri := parts[1]
+		if !has_prefix(uri, "http://") {
+			write(c, "HTTP/1.1 405 Method Not Allowed\r\nx-cell: CONNECT or absolute-http only\r\n\r\n")
+			close(c)
+			return
+		}
+		rest_uri := substr(uri, 7, len(uri))
+		slash := index(rest_uri, "/")
+		hostport := rest_uri
+		path := "/"
+		if slash >= 0 {
+			hostport = substr(rest_uri, 0, slash)
+			path = substr(rest_uri, slash, len(rest_uri))
+		}
+		port = 80
+		host = hostport
+		if index(hostport, ":") >= 0 {
+			hp2 := split(hostport, ":")
+			host = hp2[0]
+			port = parse_int(hp2[1])
+		}
+		rewrite = method + " " + path + " " + parts[2] + "\r\n"
+	}
+
+	ip := ip_parse(host)
+	if ip < 0 { ip = cell_lookup_ipv4(host) }
+	if ip < 0 {
+		proxy_deny(c, host, "", port, "deny-unresolvable")
+		return
+	}
+	ipstr := ip_str(ip)
+
+	action := "allow"
+	if len(g_egress_only) > 0 {
+		if host_listed(host, ipstr, g_egress_only) == 1 { action = "allow" }
+		else { action = "deny-only" }
+	} else {
+		if ip_private(ip) == 1 {
+			if host_listed(host, ipstr, g_egress_allow) == 1 { action = "allow-private" }
+			else { action = "deny-private" }
+		}
+	}
+	if action == "deny-only" || action == "deny-private" {
+		proxy_deny(c, host, ipstr, port, action)
+		return
+	}
+
+	up := dial(ipstr, port)
+	if up < 0 {
+		write(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+		egress_audit(host, ipstr, port, "dial-failed", 0, 0, now_ms() - t0, "")
+		close(c)
+		return
+	}
+	socket_timeout(up, 300000)
+	if method == "CONNECT" {
+		write(c, "HTTP/1.1 200 Connection established\r\n\r\n")
+		if len(rest) > 0 { write_bytes(up, rest) }
+	} else {
+		write(up, rewrite)
+		headers := bytes_sub(hdr, index(head, "\r\n") + 2, pos + 4)
+		write_bytes(up, headers)
+		if len(rest) > 0 { write_bytes(up, rest) }
+	}
+
+	done := make(chan string)
+	go pump(c, up, done, "c2u")
+	go pump(up, c, done, "u2c")
+	// close() does not wake a blocked read in machin 0.148: when one direction
+	// ends the other leaks until its 300s socket timeout. Bounded, documented,
+	// fixed upstream when sock_shutdown lands. Byte counts are lower bounds.
+	first := <-done
+	close(c)
+	close(up)
+	c2u := 0
+	u2c := 0
+	if has_prefix(first, "c2u:") { c2u = parse_int(substr(first, 4, len(first))) }
+	else { u2c = parse_int(substr(first, 4, len(first))) }
+	note := ",\"truncated\":true"
+	waited := 0
+	gotsecond := 0
+	for waited < 2000 && gotsecond == 0 {
+		select {
+		case second := <-done:
+			if has_prefix(second, "c2u:") { c2u = parse_int(substr(second, 4, len(second))) }
+			else { u2c = parse_int(substr(second, 4, len(second))) }
+			gotsecond = 1
+			note = ""
+		default:
+			sleep(50)
+			waited = waited + 50
+		}
+	}
+	egress_audit(host, ipstr, port, action, c2u, u2c, now_ms() - t0, note)
+}
+
+func proxy_loop(lfd) {
+	for {
+		c := accept(lfd)
+		if c < 0 { return }
+		go proxy_conn(c)
+	}
+}

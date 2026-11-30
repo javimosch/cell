@@ -278,6 +278,80 @@ rm -f /tmp/cell-fb-out
 [ "$rc" = 0 ] || out=nonzero
 check "feedback-never-fails" "ok" "$out"
 
+# --- egress proxy (net=proxy) ---
+# self-contained: a throwaway http server on host loopback + the LAN address.
+# the SSRF case matters most: without policy the proxy would be a bridge into
+# host loopback services — exactly what a jail must not be.
+python3 -m http.server 18242 --bind 127.0.0.1 --directory /tmp >/dev/null 2>&1 &
+srvpid=$!
+sleep 0.4
+LANIP=$(ip -4 addr show scope global 2>/dev/null | grep -oP 'inet \K[0-9.]+' | head -1)
+echo harness-egress-fixture > /tmp/egress-fixture.txt
+EAUDIT=/tmp/cell-egress-harness.jsonl
+rm -f $EAUDIT
+
+# 40. proxy mode: private/loopback destination denied by policy. no_proxy
+# would make curl bypass the proxy for loopback, so force it through with
+# --noproxy '' — the policy layer is what is under test, not curl's bypass.
+out=$($CELL run --net proxy --audit $EAUDIT -- curl --noproxy '' -s -m 5 -o /dev/null -w "%{http_code}" http://127.0.0.1:18242/egress-fixture.txt 2>/dev/null)
+check "egress-loopback-denied" "403" "$out"
+
+# 41. and the denial is evidence
+out=$(grep -c '"action":"deny-private"' $EAUDIT 2>/dev/null)
+check "egress-deny-audited" "1" "$out"
+
+# 42. proxy mode: no proxy bypass — direct connections still impossible
+out=$($CELL run --net proxy --env-set http_proxy= --env-set HTTP_PROXY= -- curl -s -m 4 -o /dev/null -w "%{http_code}" http://127.0.0.1:18242/ 2>/dev/null)
+check "egress-no-bypass" "000" "$out"
+
+if [ -n "$LANIP" ]; then
+python3 -m http.server 18243 --bind 0.0.0.0 --directory /tmp >/dev/null 2>&1 &
+srvpid2=$!
+sleep 0.4
+
+# 43. LAN address also denied by default (RFC1918)
+out=$($CELL run --net proxy --audit $EAUDIT -- curl -s -m 5 -o /dev/null -w "%{http_code}" http://$LANIP:18243/egress-fixture.txt 2>/dev/null)
+check "egress-lan-denied" "403" "$out"
+
+# 44. explicit exception reaches the server, content intact
+out=$($CELL run --net proxy --egress-allow $LANIP --audit $EAUDIT -- curl -s -m 5 "http://$LANIP:18243/egress-fixture.txt" 2>/dev/null)
+check "egress-allow-private" "harness-egress-fixture" "$out"
+
+# 45. the allowed connection is evidence with byte counts
+out=$(python3 -c "
+import json
+for l in open('$EAUDIT'):
+    r = json.loads(l)
+    if r.get('type') == 'egress' and r['action'] == 'allow-private' and r['bytes_u2c'] > 0:
+        print('evidenced')
+        break
+else:
+    print('missing')
+" 2>/dev/null)
+check "egress-allow-evidence" "evidenced" "$out"
+
+kill $srvpid2 2>/dev/null
+else
+echo "skip egress-lan-* (no LAN address)"
+fi
+
+# 46. public CONNECT tunnel (internet-dependent: skipped when offline)
+if curl -s -m 4 -o /dev/null https://example.com/ 2>/dev/null; then
+out=$($CELL run --net proxy --audit $EAUDIT -- curl -s -m 8 -o /dev/null -w "%{http_code}" https://example.com/ 2>/dev/null)
+check "egress-public-connect" "200" "$out"
+
+# 47. egress-only restricts to the named host
+out=$($CELL run --net proxy --egress-only example.com --audit $EAUDIT -- curl -s -m 8 -o /dev/null -w "%{http_code}" https://github.com/ 2>/dev/null)
+check "egress-only-denies-other" "000" "$out"
+out=$(grep -c '"action":"deny-only"' $EAUDIT 2>/dev/null)
+check "egress-only-audited" "1" "$out"
+else
+echo "skip egress-public-* (offline)"
+fi
+
+kill $srvpid 2>/dev/null
+rm -f $EAUDIT /tmp/egress-fixture.txt /tmp/pub-test.txt
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

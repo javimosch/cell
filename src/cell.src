@@ -1,4 +1,4 @@
-extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_run() i64 }
+extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_spawn() i64 fn cell_wait() i64 fn cell_proxy_fd() i32 fn cell_lookup_ipv4(string) i64 fn cell_audit_line(string) i32 fn cell_opt_proxy_port(i64) i32 }
 
 func version() (s) { s = "0.3.0" }
 
@@ -26,7 +26,7 @@ func usage() {
 	eprintln("cell — the primitive-cell jail: raw Linux namespaces, pivot_root, seccomp. No daemon, no root, no runtime deps.")
 	eprintln("")
 	eprintln("usage: cell run [flags] -- cmd [args...]")
-	eprintln("  --net none|host       network namespace (default none: loopback only)")
+	eprintln("  --net none|host|proxy network: none=loopback only, proxy=mediated egress (default none)")
 	eprintln("  --bind SRC:DST[:ro|rw]  bind a host path into the jail (default ro)")
 	eprintln("  --workdir PATH        cwd inside the jail (default /)")
 	eprintln("  --env KEY             pass host env var KEY into the jail")
@@ -37,6 +37,9 @@ func usage() {
 	eprintln("  --no-cgroup           no cgroup resource limits")
 	eprintln("  --strict-writes       landlock: writes only in scratch areas + rw binds")
 	eprintln("  --no-seccomp          do not install the syscall blocklist")
+	eprintln("  --egress-allow HOST   proxy: additionally allow this private host/IP (repeatable)")
+	eprintln("  --egress-only HOST    proxy: allow ONLY these hosts (repeatable)")
+	eprintln("  --proxy-port N        proxy listener port inside the jail (default 8118)")
 	eprintln("  --audit PATH          audit log file (default ~/.local/state/cell/audit.jsonl)")
 	eprintln("  --no-audit            do not write an audit record")
 	eprintln("  --quiet               no shim diagnostics on stderr")
@@ -47,8 +50,9 @@ func usage() {
 }
 
 func help_json() {
-	println("{\"version\":\"" + version() + "\",\"output\":\"jsonl-audit\",\"commands\":{\"run\":{\"args\":[\"cmd [args...]\"],\"flags\":[\"--net none|host\",\"--bind SRC:DST[:ro|rw]\",\"--workdir PATH\",\"--env KEY\",\"--env-set KEY=VALUE\",\"--hostname NAME\",\"--pids N\",\"--mem SIZE\",\"--no-cgroup\",\"--strict-writes\",\"--no-seccomp\",\"--audit PATH\",\"--no-audit\",\"--quiet\"],\"auth\":false},\"audit\":{\"args\":[],\"flags\":[\"--last N\",\"--file PATH\"],\"auth\":false},\"feedback\":{\"args\":[\"message\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context TEXT\"],\"auth\":false},\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}},\"exit_codes\":{\"0\":\"payload exit status (0-127 passthrough)\",\"80\":\"usage error — fix arguments\",\"91\":\"namespace/uid-map failure (userns unavailable?)\",\"92\":\"rootfs assembly failure\",\"93\":\"bind failure\",\"94\":\"pivot_root/seccomp failure\",\"95\":\"exec failure — command not found in jail\",\"110\":\"internal error\"},\"env\":[\"XDG_STATE_HOME\",\"FEEDBACK_RELAY\",\"TMPDIR\"],\"audit_log\":\"one JSON object per line; fields ts,v,pid,argv,cwd,net,binds,env_keys,pids_max,mem_max,seccomp,strict_writes,cgroup,landlock,policy,duration_ms,outcome\",\"see_also\":\"docs/design.md\"}")
+	println("{\"version\":\"" + version() + "\",\"output\":\"jsonl-audit\",\"commands\":{\"run\":{\"args\":[\"cmd [args...]\"],\"flags\":[\"--net none|host|proxy\",\"--bind SRC:DST[:ro|rw]\",\"--workdir PATH\",\"--env KEY\",\"--env-set KEY=VALUE\",\"--hostname NAME\",\"--pids N\",\"--mem SIZE\",\"--no-cgroup\",\"--strict-writes\",\"--no-seccomp\",\"--egress-allow HOST\",\"--egress-only HOST\",\"--proxy-port N\",\"--audit PATH\",\"--no-audit\",\"--quiet\"],\"auth\":false},\"audit\":{\"args\":[],\"flags\":[\"--last N\",\"--file PATH\"],\"auth\":false},\"feedback\":{\"args\":[\"message\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context TEXT\"],\"auth\":false},\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}},\"exit_codes\":{\"0\":\"payload exit status (0-127 passthrough)\",\"80\":\"usage error — fix arguments\",\"91\":\"namespace/uid-map failure (userns unavailable?)\",\"92\":\"rootfs assembly failure\",\"93\":\"bind failure\",\"94\":\"pivot_root/seccomp failure\",\"95\":\"exec failure — command not found in jail\",\"110\":\"internal error\"},\"env\":[\"XDG_STATE_HOME\",\"FEEDBACK_RELAY\",\"TMPDIR\"],\"audit_log\":\"one JSON object per line; fields ts,v,pid,argv,cwd,net,binds,env_keys,pids_max,mem_max,seccomp,strict_writes,cgroup,landlock,policy,duration_ms,outcome\",\"see_also\":\"docs/design.md\"}")
 }
+
 
 func fail_usage(msg) {
 	err_typed(80, "invalid_arguments", msg, "cell --help")
@@ -199,6 +203,7 @@ func main() {
 	if langv != "" { cell_add_env("LANG=" + langv) }
 
 	netmode := ""
+	proxyport := 8118
 	cmdstart := 0
 	i := 2
 	for i < len(argv) {
@@ -254,6 +259,19 @@ func main() {
 			if has_suffix(ms, "G") || has_suffix(ms, "g") { mult = 1073741824  ms = substr(ms, 0, len(ms) - 1) }
 			cell_opt_mem(parse_int(ms) * mult)
 		}
+		else if a == "--egress-allow" && i + 1 < len(argv) {
+			i = i + 1
+			g_egress_allow = append(g_egress_allow, argv[i])
+		}
+		else if a == "--egress-only" && i + 1 < len(argv) {
+			i = i + 1
+			g_egress_only = append(g_egress_only, argv[i])
+		}
+		else if a == "--proxy-port" && i + 1 < len(argv) {
+			i = i + 1
+			proxyport = parse_int(argv[i])
+			cell_opt_proxy_port(proxyport)
+		}
 		else if a == "--audit" && i + 1 < len(argv) {
 			i = i + 1
 			auditpath = argv[i]
@@ -269,7 +287,17 @@ func main() {
 	}
 
 	if netmode == "host" { cell_opt_net(1) }
-	else if netmode != "" && netmode != "none" { fail_usage("--net must be none or host, got '" + netmode + "'") }
+	else if netmode == "proxy" {
+		cell_opt_net(2)
+		pp := str(proxyport)
+		cell_add_env("HTTP_PROXY=http://127.0.0.1:" + pp)
+		cell_add_env("HTTPS_PROXY=http://127.0.0.1:" + pp)
+		cell_add_env("http_proxy=http://127.0.0.1:" + pp)
+		cell_add_env("https_proxy=http://127.0.0.1:" + pp)
+		cell_add_env("no_proxy=localhost,127.0.0.1")
+		cell_add_env("NO_PROXY=localhost,127.0.0.1")
+	}
+	else if netmode != "" && netmode != "none" { fail_usage("--net must be none, host or proxy, got '" + netmode + "'") }
 
 	if cmdstart == 0 || cmdstart >= len(argv) { fail_usage("no command — usage: cell run [flags] -- cmd [args...]") }
 
@@ -281,7 +309,23 @@ func main() {
 		j = j + 1
 	}
 
-	rc := cell_run()
+	rc := cell_spawn()
+	if rc == 0 && netmode == "proxy" {
+		lfd := cell_proxy_fd()
+		if lfd >= 0 { go proxy_loop(lfd) }
+	}
+	if rc == 0 { rc = cell_wait() }
+	if netmode == "proxy" {
+		// the payload's exit closes its connections, but the relay goroutines
+		// notice the EOF and write their egress records slightly after the
+		// reap. Give them a short grace — evidence completeness matters more
+		// than a millisecond-scale exit, and long-lived tunnels hit the cap.
+		grace := 0
+		for g_proxy_active > 0 && grace < 2000 {
+			sleep(50)
+			grace = grace + 50
+		}
+	}
 	if rc < 0 {
 		stage := 0 - rc
 		if stage == 1 {

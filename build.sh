@@ -3,6 +3,6 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p build
-machin encode src/cell.src > cell.mfl
+machin encode src/cell.src src/proxy.src > cell.mfl
 machin build cell.mfl -o build/cell --cflags "-I$PWD/src"
 echo "built build/cell"

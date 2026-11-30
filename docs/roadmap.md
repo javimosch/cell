@@ -36,19 +36,17 @@ Every execution leaves a record produced by the runtime itself:
   command embedded in the binary; checker green on both specs
 - relay-only `feedback` command per cli-feedback-spec
 
-## v0.4 — networked
+## v0.4 — networked · done
 
-Egress beyond all-or-nothing. Design round first; the candidates:
-
-- optional slirp4netns/pasta integration — packet-level connectivity, no
-  mediation value, external dependency (against the zero-dep ethos but cheap)
-- **parent-side terminating proxy** — the jail's only network path ends in a
-  proxy living in the cell parent, outside the sandbox: protocol-aware policy,
-  the structural point where credential brokerage belongs later. Shares its
-  userspace-networking problems with machina's kvm-net spike; design as a
-  reusable machin component, informed by what that experiment proves.
-
-This is a research-heavy item and is allowed to take several iterations.
+`--net proxy`: the in-netns listener fd passed to the parent (SCM_RIGHTS), a
+CONNECT + plain-HTTP forward proxy in machin, resolve-once-dial-literal policy
+(private/loopback/link-local/CGNAT denied — no SSRF bridge), `--egress-allow`
+exceptions, `--egress-only` restriction, per-connection egress audit records
+with byte counts. No packet or TCP code needed — exactly as the machina
+kvm-egress coordination note predicted; the two projects meet at this
+policy/relay layer. The harness caught a critical bug during development:
+CLONE_NEWNET was only applied to net=none, so proxy mode briefly shared the
+host network — evidence the harness earns its keep.
 
 ## v0.5 — hardened edges
 
