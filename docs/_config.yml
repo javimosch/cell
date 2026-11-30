@@ -1,0 +1,21 @@
+title: cell
+description: Rootless Linux namespace jail for semi-trusted commands — one small binary, ~4ms, no root no daemon no Docker
+baseurl: "/cell"
+url: "https://javimosch.github.io"
+remote_theme: just-the-docs/just-the-docs@v0.10.1
+
+# the custom landing is a static html file; the themed docs live beside it.
+# design/vision/north-star/roadmap markdown stays internal — linked to github,
+# not part of the rendered documentation set.
+exclude:
+  - design.md
+  - vision.md
+  - north-star.md
+  - roadmap.md
+
+aux_links:
+  "cell on GitHub":
+    - "https://github.com/javimosch/cell"
+
+color_scheme: dark
+search_enabled: true

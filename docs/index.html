@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cell — rootless kernel isolation for semi-trusted commands</title>
+<meta name="description" content="cell jails any command in raw Linux kernel isolation. One small binary, ~4ms per jail, no root, no daemon, no Docker.">
+<style>
+  :root {
+    --bg: #0b0e14; --bg2: #11151f; --bg3: #171c29;
+    --fg: #d7dde8; --dim: #8b93a5; --faint: #5a6172;
+    --accent: #5eead4; --accent2: #7dd3fc; --warn: #fbbf24;
+    --border: #232a3a; --mono: 'SFMono-Regular', ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
+
+  /* nav */
+  nav {
+    position: sticky; top: 0; z-index: 10; backdrop-filter: blur(12px);
+    background: rgba(11,14,20,.82); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; align-items: center; gap: 24px; height: 56px; }
+  nav .logo { font-family: var(--mono); font-weight: 700; font-size: 18px; color: var(--accent); text-decoration: none; }
+  nav .links { display: flex; gap: 20px; margin-left: auto; }
+  nav .links a { color: var(--dim); text-decoration: none; font-size: 14px; transition: color .15s; }
+  nav .links a:hover { color: var(--fg); }
+  nav .links a.gh { color: var(--accent2); }
+
+  /* hero */
+  .hero { padding: 96px 0 72px; text-align: center; }
+  .hero .badge {
+    display: inline-block; font-family: var(--mono); font-size: 12px; color: var(--accent);
+    border: 1px solid rgba(94,234,212,.3); border-radius: 99px; padding: 4px 14px; margin-bottom: 28px;
+    background: rgba(94,234,212,.06);
+  }
+  h1 {
+    font-size: clamp(34px, 6vw, 54px); line-height: 1.12; font-weight: 800;
+    letter-spacing: -.02em; margin-bottom: 20px;
+  }
+  h1 .grad {
+    background: linear-gradient(100deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero p.sub { font-size: 18px; color: var(--dim); max-width: 620px; margin: 0 auto 36px; }
+  .hero .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    font-family: var(--mono); font-size: 14px; text-decoration: none; border-radius: 8px;
+    padding: 12px 22px; transition: all .15s; border: 1px solid var(--border);
+  }
+  .btn.primary { background: var(--accent); color: #06231e; font-weight: 700; border-color: transparent; }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.ghost { color: var(--fg); }
+  .btn.ghost:hover { border-color: var(--faint); background: var(--bg2); }
+
+  /* terminal */
+  .term {
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 12px;
+    margin: 56px auto 0; max-width: 720px; text-align: left; overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0,0,0,.4);
+  }
+  .term .bar {
+    display: flex; gap: 7px; padding: 12px 16px; border-bottom: 1px solid var(--border);
+    background: var(--bg3);
+  }
+  .term .bar i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .term .bar i:nth-child(1) { background: #ff5f57; }
+  .term .bar i:nth-child(2) { background: #febc2e; }
+  .term .bar i:nth-child(3) { background: #28c840; }
+  .term pre {
+    font-family: var(--mono); font-size: 13.5px; line-height: 1.8; padding: 20px 22px;
+    overflow-x: auto; color: var(--fg);
+  }
+  .term .c { color: var(--faint); } .term .p { color: var(--accent); } .term .o { color: var(--dim); }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin: 72px 0 0; }
+  .stat { background: var(--bg2); padding: 28px 20px; text-align: center; }
+  .stat .n { font-family: var(--mono); font-size: 30px; font-weight: 700; color: var(--accent); }
+  .stat .l { font-size: 13px; color: var(--dim); margin-top: 6px; }
+
+  /* sections */
+  section { padding: 88px 0 0; }
+  h2 { font-size: 28px; font-weight: 750; letter-spacing: -.01em; margin-bottom: 12px; }
+  .lede { color: var(--dim); max-width: 640px; margin-bottom: 36px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 24px;
+    transition: border-color .15s, transform .15s;
+  }
+  .card:hover { border-color: var(--faint); transform: translateY(-2px); }
+  .card .k { font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 10px; }
+  .card h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+  .card p { font-size: 14px; color: var(--dim); line-height: 1.6; }
+  .card code { font-family: var(--mono); font-size: 12.5px; color: var(--accent2); }
+
+  /* honesty box */
+  .honest {
+    border: 1px solid rgba(251,191,36,.35); background: rgba(251,191,36,.05);
+    border-radius: 12px; padding: 28px; margin-top: 24px;
+  }
+  .honest h3 { color: var(--warn); font-size: 16px; margin-bottom: 10px; }
+  .honest p, .honest li { color: var(--dim); font-size: 14.5px; }
+  .honest ul { padding-left: 20px; margin-top: 8px; }
+  .honest strong { color: var(--fg); }
+
+  /* matrix table */
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  th { font-family: var(--mono); font-size: 12px; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; }
+  td { color: var(--dim); }
+  td:first-child { color: var(--fg); }
+  .ok { color: var(--accent); font-family: var(--mono); font-size: 13px; }
+  .no { color: var(--warn); font-family: var(--mono); font-size: 13px; }
+
+  footer {
+    margin-top: 96px; border-top: 1px solid var(--border); padding: 36px 0 48px;
+    color: var(--faint); font-size: 13.5px; text-align: center;
+  }
+  footer a { color: var(--dim); }
+</style>
+</head>
+<body>
+
+<nav><div class="wrap">
+  <a class="logo" href="#">cell</a>
+  <div class="links">
+    <a href="#how">how it works</a>
+    <a href="#evidence">evidence</a>
+    <a href="#honest">honest limits</a>
+    <a href="/cell/quickstart">docs</a>
+    <a class="gh" href="https://github.com/javimosch/cell">github</a>
+  </div>
+</div></nav>
+
+<div class="wrap">
+
+<div class="hero">
+  <div class="badge">v0.5 · 48/48 threat checks · 7/7 mutants caught</div>
+  <h1>Kernel isolation for<br><span class="grad">semi-trusted commands</span></h1>
+  <p class="sub">
+    cell jails any command in raw Linux namespaces — pivot_root, seccomp, cgroup caps,
+    mediated egress — in about 4 milliseconds. One small binary.
+    No root, no daemon, no Docker, no image pulls.
+  </p>
+  <div class="cta">
+    <a class="btn primary" href="/cell/quickstart">get started</a>
+    <a class="btn ghost" href="https://github.com/javimosch/cell">view source</a>
+  </div>
+
+  <div class="term">
+    <div class="bar"><i></i><i></i><i></i></div>
+    <pre><span class="c"># jail anything, in one word</span>
+<span class="p">$</span> cell run -- python3 agent.py
+
+<span class="c"># give it a workdir — writable code, read-only .git</span>
+<span class="p">$</span> cell run --bind ~/proj:/work:rw \
+         --bind ~/proj/.git:/work/.git:ro -- make
+
+<span class="c"># mediated egress with policy + evidence</span>
+<span class="p">$</span> cell run --net proxy --egress-only github.com \
+         -- curl -s https://api.github.com
+<span class="o">{"type":"egress","host":"api.github.com","action":"allow",
+ "bytes_c2u":841,"bytes_u2c":5379,...}</span></pre>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="n">~4ms</div><div class="l">per jail, end to end</div></div>
+    <div class="stat"><div class="n">48/48</div><div class="l">threat-harness checks</div></div>
+    <div class="stat"><div class="n">0</div><div class="l">runtime dependencies</div></div>
+    <div class="stat"><div class="n">7/7</div><div class="l">planted mutants caught</div></div>
+  </div>
+</div>
+
+<section id="how">
+  <h2>Everything a jail needs, nothing it doesn't</h2>
+  <p class="lede">The same architecture runc uses — compressed into a single static binary you fully control.</p>
+  <div class="grid">
+    <div class="card">
+      <div class="k">filesystem</div>
+      <h3>Detached, not hidden</h3>
+      <p><code>pivot_root</code> onto a fresh tmpfs. The host filesystem is unmounted from the payload's world entirely — secrets unreachable even knowing exact paths.</p>
+    </div>
+    <div class="card">
+      <div class="k">network</div>
+      <h3>Loopback-only by default</h3>
+      <p>Own network namespace with no route out. Bypassing the egress proxy is structurally impossible, not merely firewalled — the other path does not exist.</p>
+    </div>
+    <div class="card">
+      <div class="k">secrets</div>
+      <h3>Environment scrubbed</h3>
+      <p>Host environment never leaks in. Pass-through is per-variable opt-in with <code>--env KEY</code>. Audit evidence records keys, never values.</p>
+    </div>
+    <div class="card">
+      <div class="k">privilege</div>
+      <h3>seccomp + no_new_privs</h3>
+      <p>Hand-written BPF blocklist: mount, bpf, io_uring, keyctl, kexec, modules, perf. The x32-ABI bypass is killed at the architecture check.</p>
+    </div>
+    <div class="card">
+      <div class="k">resources</div>
+      <h3>cgroup v2 caps</h3>
+      <p>Pids and memory limits with honest detection — cell tells you when the host can't enforce them rather than silently pretending. Fork bombs die here.</p>
+    </div>
+    <div class="card">
+      <div class="k">signals</div>
+      <h3>Terminal-true semantics</h3>
+      <p>Ctrl-C hits the payload's process group exactly like a terminal. Grace period, then escalation. Parent death takes the whole jail with it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="evidence">
+  <h2>Egress with policy — and receipts</h2>
+  <p class="lede">
+    In <code style="font-family:var(--mono);color:var(--accent2)">--net proxy</code> mode the parent process accepts the jail's connections
+    outside the boundary. Destinations are resolved once, checked against policy, then dialed literally —
+    no DNS-rebinding window. Private and loopback ranges are denied by default, so the proxy can't be
+    turned into an SSRF bridge. Every decision is a JSON evidence record.
+  </p>
+  <div class="term">
+    <div class="bar"><i></i><i></i><i></i></div>
+    <pre><span class="c"># ~/.local/state/cell/audit.jsonl</span>
+{"type":"run","ts":"...","argv":["curl","https://example.com"],
+ "policy":"382f1453","cgroup":"enforced","outcome":{"exit":0}}
+{"type":"egress","host":"example.com","ip":"104.20.23.154","port":443,
+ "action":"allow","bytes_c2u":841,"bytes_u2c":5379,"duration_ms":348}</pre>
+  </div>
+</section>
+
+<section id="matrix">
+  <h2>Verified where it matters — on hosts that differ</h2>
+  <p class="lede">
+    Seccomp arch behavior, userns availability, cgroup delegation and mount-flag locking are all
+    host-sensitive. Green on a dev laptop proves nothing, so the harness runs across a kernel spread —
+    and has caught three real bugs invisible to single-host testing.
+  </p>
+  <table>
+    <tr><th>host</th><th>kernel</th><th>result</th></tr>
+    <tr><td>dev laptop</td><td>6.8</td><td class="ok">48 pass — reference</td></tr>
+    <tr><td>cloud VPS</td><td>6.8.0-147</td><td class="ok">45 pass + 3 skips</td></tr>
+    <tr><td>aws EC2 (Amazon Linux)</td><td>6.1.188</td><td class="ok">45 pass + 3 skips</td></tr>
+    <tr><td>bare-metal server</td><td>6.8.0-100</td><td class="ok">42 pass + 6 skips</td></tr>
+    <tr><td>unprivileged LXC</td><td>6.17.2-pve</td><td class="no">cannot run — host boundary, detected honestly</td></tr>
+  </table>
+</section>
+
+<section id="honest">
+  <h2>Honest limits</h2>
+  <div class="honest">
+    <h3>What cell is not</h3>
+    <p><strong>Not a hostile-multi-tenant boundary.</strong> The payload shares your kernel — a kernel exploit inside the jail is a host compromise. cell is for <strong>semi-trusted</strong> code: the kind that isn't exploiting zero-days but absolutely will read your <code>~/.ssh</code>, your env tokens and your network if you let it.</p>
+    <ul>
+      <li>No image format, no registry, no orchestration — deliberately, permanently. That's the Docker trap.</li>
+      <li>Egress mediation covers proxy-aware HTTP/HTTPS only; no arbitrary TCP/UDP.</li>
+      <li>CONNECT tunnels TLS end-to-end, so the proxy meters but cannot inspect inside TLS. Credential brokerage is a separate design question on the roadmap.</li>
+      <li>Best-effort cgroup limits depend on host delegation — cell warns rather than claims.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>
+  <p>cell — MIT licensed · written in <a href="https://github.com/javimosch/machin">machin</a> ·
+  <a href="https://github.com/javimosch/cell">github.com/javimosch/cell</a></p>
+  <p style="margin-top:8px"><a href="/cell/quickstart">quickstart</a> · <a href="/cell/usage">usage</a> · <a href="/cell/security-model">security model</a> · <a href="/cell/internals">internals</a></p>
+</footer>
+
+</div>
+</body>
+</html>
