@@ -1,0 +1,233 @@
+/* audit.h — the evidence record: one JSONL line per execution, written by the
+ * host-side parent after the jail is reaped. Included by shim.h after config.h.
+ *
+ * Design rules:
+ *  - best-effort: an audit failure warns on stderr but never changes the run;
+ *  - complete: failed launches are recorded too — a denied launch is evidence;
+ *  - secret-aware: environment VALUES never appear (they are the secret
+ *    carrier), only key names; argv is recorded whole because a command line
+ *    is already visible in shell history and ps on the same trust domain;
+ *  - append-only: one open(O_APPEND) + one write(), so concurrent cells
+ *    interleave at line granularity at worst.
+ */
+
+/* JSON string escaping into a caller buffer. Returns bytes written, or -1 if
+   the buffer was too small (the caller sizes generously and treats a record
+   that does not fit as an audit failure, never a partial line). */
+static long cell_jesc(char *out, long cap, const char *s) {
+	long n = 0;
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		char tmp[8];
+		const char *rep = NULL;
+		switch (*p) {
+		case '"': rep = "\\\""; break;
+		case '\\': rep = "\\\\"; break;
+		case '\n': rep = "\\n"; break;
+		case '\r': rep = "\\r"; break;
+		case '\t': rep = "\\t"; break;
+		default:
+			if (*p < 0x20) {
+				snprintf(tmp, sizeof tmp, "\\u%04x", *p);
+				rep = tmp;
+			}
+		}
+		if (rep) {
+			long l = (long)strlen(rep);
+			if (n + l >= cap) return -1;
+			memcpy(out + n, rep, (size_t)l);
+			n += l;
+		} else {
+			if (n + 1 >= cap) return -1;
+			out[n++] = (char)*p;
+		}
+	}
+	return n;
+}
+
+/* FNV-1a 64 over the canonical policy serialization. A config fingerprint for
+   answering "did these two runs execute under the same policy?" — not a
+   security primitive. */
+static unsigned long long cell_fnv1a(const char *s, unsigned long long h) {
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		h ^= *p;
+		h *= 1099511628211ULL;
+	}
+	return h;
+}
+
+static unsigned long long cell_policy_hash(void) {
+	unsigned long long h = 1469598103934665603ULL;
+	char canon[8192];
+	snprintf(canon, sizeof canon, "net=%d;sec=%d;cg=%d;sw=%d;pids=%ld;mem=%ld;host=%s;wd=%s;",
+		cell_cfg.net, cell_cfg.seccomp, cell_cfg.cgroup, cell_cfg.strict_writes,
+		cell_cfg.pids_max, cell_cfg.mem_max, cell_cfg.hostname, cell_cfg.workdir);
+	h = cell_fnv1a(canon, h);
+	for (int k = 0; k < cell_cfg.nbinds; k++) {
+		struct cell_bind *b = &cell_cfg.binds[k];
+		snprintf(canon, sizeof canon, "b=%s>%s:%d;", b->src, b->dst, b->rw);
+		h = cell_fnv1a(canon, h);
+	}
+	for (int k = 0; k < cell_cfg.nenvs; k++) {
+		/* key only, never the value */
+		char key[256];
+		snprintf(key, sizeof key, "%s", cell_cfg.envs[k]);
+		char *eq = strchr(key, '=');
+		if (eq) *eq = 0;
+		snprintf(canon, sizeof canon, "e=%s;", key);
+		h = cell_fnv1a(canon, h);
+	}
+	for (int k = 0; k < cell_cfg.nargs; k++) {
+		snprintf(canon, sizeof canon, "a=%s;", cell_cfg.argv[k]);
+		h = cell_fnv1a(canon, h);
+	}
+	return h;
+}
+
+/* mkdir -p for the directory part of a file path, best-effort. */
+static void cell_mkdirp_for(const char *file) {
+	char dir[CELL_PATH];
+	snprintf(dir, sizeof dir, "%s", file);
+	char *slash = strrchr(dir, '/');
+	if (!slash) return;
+	*slash = 0;
+	for (char *p = dir + 1; *p; p++) {
+		if (*p == '/') {
+			*p = 0;
+			mkdir(dir, 0755);
+			*p = '/';
+		}
+	}
+	mkdir(dir, 0755);
+}
+
+/* Append one JSON object field pair with an escaped string value. */
+static long cell_jstr(char *out, long cap, long n, const char *key, const char *val, int comma) {
+	if (comma) {
+		if (n + 1 >= cap) return -1;
+		out[n++] = ',';
+	}
+	int l = snprintf(out + n, (size_t)(cap - n), "\"%s\":\"", key);
+	if (l < 0 || n + l >= cap) return -1;
+	n += l;
+	long e = cell_jesc(out + n, cap - n, val);
+	if (e < 0) return -1;
+	n += e;
+	if (n + 1 >= cap) return -1;
+	out[n++] = '"';
+	return n;
+}
+
+/* Write the audit record for one finished (or failed) launch.
+ *   cg:       CELL_CG_* enforcement bitmask
+ *   landlock: 0 off, 1 applied, 2 requested but unavailable
+ *   outcome:  exit status, or 256+sig for signaled, or -(stage) for setup fail
+ *   dur_ms:   monotonic run duration
+ */
+static void cell_audit_write(int cg, int landlock, long outcome, long dur_ms) {
+	if (cell_cfg.audit_path[0] == 0) return;
+
+	static char buf[16384];
+	long cap = (long)sizeof buf - 2;
+	long n = 0;
+
+	time_t t = time(NULL);
+	struct tm tmv;
+	gmtime_r(&t, &tmv);
+	char ts[32];
+	strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tmv);
+
+	n += snprintf(buf + n, (size_t)(cap - n), "{\"ts\":\"%s\",\"v\":\"%s\",\"pid\":%ld,",
+		ts, CELL_VERSION, (long)getpid());
+
+	/* argv as a JSON array */
+	n += snprintf(buf + n, (size_t)(cap - n), "\"argv\":[");
+	for (int k = 0; k < cell_cfg.nargs; k++) {
+		if (k) buf[n++] = ',';
+		buf[n++] = '"';
+		long e = cell_jesc(buf + n, cap - n, cell_cfg.argv[k]);
+		if (e < 0) goto fail;
+		n += e;
+		buf[n++] = '"';
+	}
+	n += snprintf(buf + n, (size_t)(cap - n), "],");
+
+	n += snprintf(buf + n, (size_t)(cap - n),
+		"\"cwd\":\"%s\",\"net\":\"%s\",\"pids_max\":%ld,\"mem_max\":%ld,"
+		"\"seccomp\":%s,\"strict_writes\":%s,",
+		cell_cfg.workdir, cell_cfg.net ? "host" : "none",
+		cell_cfg.pids_max, cell_cfg.mem_max,
+		cell_cfg.seccomp ? "true" : "false",
+		cell_cfg.strict_writes ? "true" : "false");
+
+	/* binds array */
+	n += snprintf(buf + n, (size_t)(cap - n), "\"binds\":[");
+	for (int k = 0; k < cell_cfg.nbinds; k++) {
+		struct cell_bind *b = &cell_cfg.binds[k];
+		if (k) buf[n++] = ',';
+		n += snprintf(buf + n, (size_t)(cap - n), "{\"src\":\"");
+		long e = cell_jesc(buf + n, cap - n, b->src);
+		if (e < 0) goto fail;
+		n += e;
+		n += snprintf(buf + n, (size_t)(cap - n), "\",\"dst\":\"");
+		e = cell_jesc(buf + n, cap - n, b->dst);
+		if (e < 0) goto fail;
+		n += e;
+		n += snprintf(buf + n, (size_t)(cap - n), "\",\"rw\":%s}", b->rw ? "true" : "false");
+	}
+	n += snprintf(buf + n, (size_t)(cap - n), "],");
+
+	/* env key names only — values are the secret carrier and never recorded */
+	n += snprintf(buf + n, (size_t)(cap - n), "\"env_keys\":[");
+	for (int k = 0; k < cell_cfg.nenvs; k++) {
+		if (k) buf[n++] = ',';
+		buf[n++] = '"';
+		for (const char *p = cell_cfg.envs[k]; *p && *p != '='; p++) {
+			if (n >= cap) goto fail;
+			buf[n++] = *p;
+		}
+		buf[n++] = '"';
+	}
+	n += snprintf(buf + n, (size_t)(cap - n), "],");
+
+	/* enforcement outcomes, honestly */
+	const char *cgs;
+	if (!cell_cfg.cgroup) cgs = "disabled";
+	else if (cg == CELL_CG_NONE) cgs = "unavailable";
+	else {
+		int want = 0;
+		if (cell_cfg.pids_max > 0) want |= CELL_CG_PIDS;
+		if (cell_cfg.mem_max > 0) want |= CELL_CG_MEM;
+		cgs = ((cg & want) == want) ? "enforced" : "partial";
+	}
+	const char *lls = landlock == 1 ? "applied" : landlock == 2 ? "unavailable" : "off";
+	n += snprintf(buf + n, (size_t)(cap - n), "\"cgroup\":\"%s\",\"landlock\":\"%s\",", cgs, lls);
+
+	char ph[24];
+	snprintf(ph, sizeof ph, "%016llx", cell_policy_hash());
+	n += snprintf(buf + n, (size_t)(cap - n), "\"policy\":\"%s\",\"duration_ms\":%ld,", ph, dur_ms);
+
+	if (outcome < 0)
+		n += snprintf(buf + n, (size_t)(cap - n), "\"outcome\":{\"stage_fail\":%ld}", -outcome);
+	else if (outcome >= 256)
+		n += snprintf(buf + n, (size_t)(cap - n), "\"outcome\":{\"signal\":%ld}", outcome - 256);
+	else
+		n += snprintf(buf + n, (size_t)(cap - n), "\"outcome\":{\"exit\":%ld}", outcome);
+
+	if (n >= cap) goto fail;
+	buf[n++] = '}';
+	buf[n++] = '\n';
+
+	cell_mkdirp_for(cell_cfg.audit_path);
+	int fd = open(cell_cfg.audit_path, O_WRONLY | O_APPEND | O_CREAT, 0644);
+	if (fd < 0) goto fail;
+	if (write(fd, buf, (size_t)n) != n) {
+		close(fd);
+		goto fail;
+	}
+	close(fd);
+	return;
+
+fail:
+	if (!cell_cfg.quiet)
+		fprintf(stderr, "cell: warning: audit record not written to %s\n", cell_cfg.audit_path);
+}

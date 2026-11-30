@@ -48,19 +48,30 @@ Granular write control inside a workdir needs no special machinery: nest binds �
 `--bind ~/proj:/work:rw --bind ~/proj/.git:/work/.git:ro` makes code writable
 while `.git` (hooks, config, history) stays read-only.
 
-Exit codes: the payload's own status, or a typed startup failure —
-80 usage, 81 namespaces/uid-map, 82 rootfs, 83 bind, 84 pivot/seccomp, 85 exec.
-`cell --help-json` emits the machine-readable surface.
+Exit codes: the payload's own status passes through; cell's own failures are typed —
+80 usage, 91 namespaces/uid-map, 92 rootfs, 93 bind, 94 pivot/seccomp, 95 exec.
+Errors carry the cli-output-spec JSON shape on stderr; `cell help-json` emits the
+machine-readable catalog and `cell guide` the embedded operator manual.
+
+## Evidence
+
+Every run appends one JSONL record to `~/.local/state/cell/audit.jsonl`
+(`--audit PATH` to relocate, `--no-audit` to opt out): timestamp, argv, policy
+(binds, limits, net mode, seccomp/landlock state), a policy hash for answering
+"same policy?", cgroup/landlock enforcement outcomes, duration, and how it ended
+(exit / signal / setup failure). Failed launches are recorded too — a denied
+launch is evidence. Environment variable *values* never appear, only key names.
+`cell audit --last 20` reads the log.
 
 ## Design constraints
 
 - **rootless**: everything rides on unprivileged user namespaces; nothing needs sudo
 - **no runtime deps**: no runc, no bwrap, no Docker, no image pulls; system
   binaries are projected from the host read-only
-- **evidence**: `tests/threat.sh` is a 31-check containment harness (escape
-  attempts, secret access, egress, fd leaks) that must stay green
+- **evidence**: `tests/threat.sh` is a 39-check containment harness (escape
+  attempts, secret access, egress, fd leaks, audit integrity) that must stay green
 
-## Honest limitations (v0.2)
+## Honest limitations (v0.3)
 
 - shared kernel with the host — this is containment for semi-trusted workloads,
   not a hard boundary against a determined kernel-exploiting attacker (that is
@@ -69,7 +80,6 @@ Exit codes: the payload's own status, or a typed startup failure —
   (fine on systemd desktops, often absent on servers) and cell warns rather
   than silently claiming enforcement
 - no egress filtering: network is all-or-nothing (`--net none|host`)
-- no audit log yet
 - x86-64 only (seccomp arch check kills everything else by design)
 
 ## Build and test

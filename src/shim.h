@@ -29,88 +29,10 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
-#define CELL_MAX_BINDS 64
-#define CELL_MAX_ENVS 128
-#define CELL_MAX_ARGS 256
-#define CELL_PATH 4096
-
-/* Error stages: the semantic exit codes the CLI maps onto 81..89. */
-#define CELL_STAGE_MAP 1
-#define CELL_STAGE_ROOTFS 2
-#define CELL_STAGE_BIND 3
-#define CELL_STAGE_PIVOT 4
-#define CELL_STAGE_EXEC 5
-
-struct cell_bind {
-	char src[CELL_PATH];
-	char dst[CELL_PATH];
-	int rw;
-};
-
-static struct {
-	int net;      /* 0 = isolated netns, 1 = share host net */
-	int seccomp;  /* 1 = install the blocklist (default) */
-	int quiet;    /* 1 = no stderr diagnostics from the shim */
-	int cgroup;   /* 1 = best-effort cgroup v2 limits (default) */
-	int strict_writes; /* 1 = landlock write-area enforcement (opt-in) */
-	long pids_max;
-	long mem_max;
-	char hostname[256];
-	char workdir[CELL_PATH];
-	char rootdir[CELL_PATH]; /* staging dir, created pre-clone */
-	struct cell_bind binds[CELL_MAX_BINDS];
-	int nbinds;
-	char envs[CELL_MAX_ENVS][4096]; /* KEY=VALUE, putenv-owned */
-	int nenvs;
-	char *argv[CELL_MAX_ARGS + 1];
-	int nargs;
-} cell_cfg;
-
-static void cell_reset(void) {
-	memset(&cell_cfg, 0, sizeof cell_cfg);
-	cell_cfg.seccomp = 1;
-	cell_cfg.cgroup = 1;
-	cell_cfg.pids_max = 512;
-	strcpy(cell_cfg.hostname, "cell");
-	strcpy(cell_cfg.workdir, "/");
-}
-
-static void cell_opt_net(int mode) { cell_cfg.net = mode; }
-static void cell_opt_seccomp(int on) { cell_cfg.seccomp = on; }
-static void cell_opt_quiet(int on) { cell_cfg.quiet = on; }
-static void cell_opt_cgroup(int on) { cell_cfg.cgroup = on; }
-static void cell_opt_strict_writes(int on) { cell_cfg.strict_writes = on; }
-static void cell_opt_pids(long n) { cell_cfg.pids_max = n; }
-static void cell_opt_mem(long n) { cell_cfg.mem_max = n; }
-static void cell_opt_hostname(const char *s) {
-	snprintf(cell_cfg.hostname, sizeof cell_cfg.hostname, "%s", s);
-}
-static void cell_opt_workdir(const char *s) {
-	snprintf(cell_cfg.workdir, sizeof cell_cfg.workdir, "%s", s);
-}
-
-static int cell_add_bind(const char *src, const char *dst, int rw) {
-	if (cell_cfg.nbinds >= CELL_MAX_BINDS) return -1;
-	struct cell_bind *b = &cell_cfg.binds[cell_cfg.nbinds++];
-	snprintf(b->src, sizeof b->src, "%s", src);
-	snprintf(b->dst, sizeof b->dst, "%s", dst);
-	b->rw = rw;
-	return 0;
-}
-
-static int cell_add_env(const char *kv) {
-	if (cell_cfg.nenvs >= CELL_MAX_ENVS) return -1;
-	snprintf(cell_cfg.envs[cell_cfg.nenvs++], 4096, "%s", kv);
-	return 0;
-}
-
-static int cell_add_arg(const char *arg) {
-	if (cell_cfg.nargs >= CELL_MAX_ARGS) return -1;
-	cell_cfg.argv[cell_cfg.nargs++] = strdup(arg);
-	return 0;
-}
+#include "config.h"
 
 /* ---- child-side helpers --------------------------------------------- */
 
@@ -173,6 +95,7 @@ static void cell_bind_or_link(const char *host, const char *inner) {
 #include "seccomp.h"
 #include "landlock.h"
 #include "cgroup.h"
+#include "audit.h"
 
 /* ---- the child: pid 1 of the jail ------------------------------------ */
 
@@ -322,9 +245,18 @@ static int cell_child(void *unused) {
 		cell_die(CELL_STAGE_PIVOT, errno, "no_new_privs");
 	if (cell_cfg.seccomp) cell_install_seccomp();
 
+	/* Landlock status is evidence: the audit record must know whether the
+	   write-area enforcement actually applied. 0 = off, 1 = applied,
+	   2 = requested but the kernel has no landlock. */
+	int landlock_state = 0;
 	if (cell_cfg.strict_writes) {
-		if (!cell_landlock_apply() && !cell_cfg.quiet)
-			fprintf(stderr, "cell: warning: kernel has no landlock — strict-writes off\n");
+		if (!cell_landlock_apply()) {
+			if (!cell_cfg.quiet)
+				fprintf(stderr, "cell: warning: kernel has no landlock — strict-writes off\n");
+			landlock_state = 2;
+		} else {
+			landlock_state = 1;
+		}
 	}
 
 	/* A payload must start with a sane signal environment no matter how cell
@@ -350,6 +282,15 @@ static int cell_child(void *unused) {
 	if (chdir(cell_cfg.workdir) != 0) chdir("/");
 
 	close(cell_errpipe[0]);
+	/* Pre-exec status byte, part of the errpipe protocol: a single letter
+	   ('N' off / 'A' applied / 'U' unavailable) reporting the landlock state
+	   for the audit record. Failure messages from cell_die always start with
+	   a digit, so the parent can tell them apart — and because cell_die is
+	   fatal, a failure after this byte simply appends its message behind it. */
+	{
+		char sb = landlock_state == 1 ? 'A' : landlock_state == 2 ? 'U' : 'N';
+		if (write(cell_errpipe[1], &sb, 1) < 0) { /* evidence lost, run continues */ }
+	}
 	/* cell_errpipe[1] is O_CLOEXEC: reaching exec means success, and the
 	   parent's read sees EOF. Any earlier failure reports through it. */
 	execvp(cell_cfg.argv[0], cell_cfg.argv);
@@ -459,6 +400,9 @@ static long cell_run(void) {
 	close(cell_syncpipe[1]);
 	close(cell_errpipe[1]);
 
+	struct timespec t0, t1;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+
 	int status = 0;
 	/* No signal in flight: a plain blocking waitpid, zero polling cost — the
 	   common case stays as fast as v0.1. A forwarded signal interrupts it
@@ -477,6 +421,8 @@ static long cell_run(void) {
 			usleep(20 * 1000);
 		}
 	}
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	long dur_ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
 
 	char errbuf[160] = {0};
 	ssize_t en = read(cell_errpipe[0], errbuf, sizeof errbuf - 1);
@@ -485,17 +431,38 @@ static long cell_run(void) {
 	cell_cgroup_cleanup();
 	cell_host_child = 0;
 
-	if (en > 0) {
+	/* errpipe protocol: a leading letter is the pre-exec status byte (the
+	   landlock state for the audit record); anything starting with a digit
+	   is a cell_die failure message. EOF means exec succeeded. */
+	int landlock_state = 0;
+	ssize_t pos = 0;
+	if (en > 0 && (errbuf[0] == 'N' || errbuf[0] == 'A' || errbuf[0] == 'U')) {
+		landlock_state = errbuf[0] == 'A' ? 1 : errbuf[0] == 'U' ? 2 : 0;
+		pos = 1;
+	}
+
+	long outcome;
+	if (en > pos) {
 		int stage = 0, err = 0;
 		char what[128] = {0};
-		sscanf(errbuf, "%d:%d:%127s", &stage, &err, what);
+		sscanf(errbuf + pos, "%d:%d:%127s", &stage, &err, what);
 		if (!cell_cfg.quiet)
 			fprintf(stderr, "cell: setup failed at stage %d: %s: %s\n",
 				stage, what, strerror(err));
-		return -stage;
+		outcome = -(long)stage;
+	} else if (mapfail) {
+		outcome = -(long)CELL_STAGE_MAP;
+	} else if (WIFEXITED(status)) {
+		outcome = (long)WEXITSTATUS(status);
+	} else if (WIFSIGNALED(status)) {
+		outcome = 256 + (long)WTERMSIG(status);
+	} else {
+		outcome = -100;
 	}
-	if (mapfail) return -(CELL_STAGE_MAP);
-	if (WIFEXITED(status)) return WEXITSTATUS(status);
-	if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
-	return -100;
+
+	cell_audit_write(enforced, landlock_state, outcome, dur_ms);
+
+	if (outcome < 0) return outcome;
+	if (outcome >= 256) return 128 + (outcome - 256);
+	return outcome;
 }

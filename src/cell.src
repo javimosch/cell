@@ -1,4 +1,26 @@
-extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_run() i64 }
+extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_run() i64 }
+
+func version() (s) { s = "0.3.0" }
+
+func jesc(s) (o) {
+	o = ""
+	i := 0
+	for i < len(s) {
+		c := substr(s, i, i + 1)
+		if c == "\\" { o = o + "\\\\" } else { if c == "\"" { o = o + "\\\"" } else { if c == "\n" { o = o + "\\n" } else { if c == "\r" { o = o + "\\r" } else { if c == "\t" { o = o + "\\t" } else { o = o + c } } } } }
+		i = i + 1
+	}
+}
+
+func nid() (s) { s = to_hex(rand_bytes(8)) }
+
+// err_typed — one typed error object on stderr, per cli-output-spec. Context
+// lines (shim diagnostics) may precede it; the JSON object is always the
+// final stderr line so agents can parse the last line.
+func err_typed(code, typ, msg, sugg) {
+	eprintln("{\"ok\":false,\"error\":{\"code\":" + str(code) + ",\"type\":\"" + typ + "\",\"message\":\"" + jesc(msg) + "\",\"recoverable\":false,\"suggestions\":[\"" + jesc(sugg) + "\"]}}")
+	exit(code)
+}
 
 func usage() {
 	eprintln("cell — the primitive-cell jail: raw Linux namespaces, pivot_root, seccomp. No daemon, no root, no runtime deps.")
@@ -15,32 +37,156 @@ func usage() {
 	eprintln("  --no-cgroup           no cgroup resource limits")
 	eprintln("  --strict-writes       landlock: writes only in scratch areas + rw binds")
 	eprintln("  --no-seccomp          do not install the syscall blocklist")
+	eprintln("  --audit PATH          audit log file (default ~/.local/state/cell/audit.jsonl)")
+	eprintln("  --no-audit            do not write an audit record")
 	eprintln("  --quiet               no shim diagnostics on stderr")
+	eprintln("other commands:")
+	eprintln("  cell audit [--last N] [--file PATH]   read the audit log (JSONL on stdout)")
+	eprintln("  cell feedback <msg> [--kind k] [--context c]   report a bug/idea (relay only)")
 	eprintln("meta: cell --help | --help-json | version")
 }
 
 func help_json() {
-	println("{\"name\":\"cell\",\"usage\":\"cell run [flags] -- cmd [args...]\",\"stdout\":\"payload stdout passthrough\",\"stderr\":\"diagnostics + typed errors\",\"exit_codes\":{\"0..127\":\"payload exit status\",\"80\":\"usage error\",\"81\":\"namespace/uid-map failure\",\"82\":\"rootfs assembly failure\",\"83\":\"bind failure\",\"84\":\"pivot_root/seccomp failure\",\"85\":\"exec failure\"},\"flags\":{\"--net\":\"none|host (default none)\",\"--bind\":\"SRC:DST[:ro|rw] repeatable\",\"--workdir\":\"cwd inside jail\",\"--env\":\"KEY passthrough, repeatable\",\"--env-set\":\"KEY=VALUE, repeatable\",\"--hostname\":\"uts name (default cell)\",\"--pids\":\"cgroup pids.max default 512\",\"--mem\":\"cgroup memory cap\",\"--no-cgroup\":\"disable cgroup limits\",\"--strict-writes\":\"landlock write-area enforcement\",\"--no-seccomp\":\"disable syscall blocklist\",\"--quiet\":\"suppress shim diagnostics\"}}")
+	println("{\"version\":\"" + version() + "\",\"output\":\"jsonl-audit\",\"commands\":{\"run\":{\"args\":[\"cmd [args...]\"],\"flags\":[\"--net none|host\",\"--bind SRC:DST[:ro|rw]\",\"--workdir PATH\",\"--env KEY\",\"--env-set KEY=VALUE\",\"--hostname NAME\",\"--pids N\",\"--mem SIZE\",\"--no-cgroup\",\"--strict-writes\",\"--no-seccomp\",\"--audit PATH\",\"--no-audit\",\"--quiet\"],\"auth\":false},\"audit\":{\"args\":[],\"flags\":[\"--last N\",\"--file PATH\"],\"auth\":false},\"feedback\":{\"args\":[\"message\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context TEXT\"],\"auth\":false},\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}},\"exit_codes\":{\"0\":\"payload exit status (0-127 passthrough)\",\"80\":\"usage error — fix arguments\",\"91\":\"namespace/uid-map failure (userns unavailable?)\",\"92\":\"rootfs assembly failure\",\"93\":\"bind failure\",\"94\":\"pivot_root/seccomp failure\",\"95\":\"exec failure — command not found in jail\",\"110\":\"internal error\"},\"env\":[\"XDG_STATE_HOME\",\"FEEDBACK_RELAY\",\"TMPDIR\"],\"audit_log\":\"one JSON object per line; fields ts,v,pid,argv,cwd,net,binds,env_keys,pids_max,mem_max,seccomp,strict_writes,cgroup,landlock,policy,duration_ms,outcome\",\"see_also\":\"docs/design.md\"}")
 }
 
 func fail_usage(msg) {
-	eprintln("cell: " + msg)
-	exit(80)
+	err_typed(80, "invalid_arguments", msg, "cell --help")
+}
+
+// guide — the embedded operator manual, cli-guide-spec JSON agent-skill flavor.
+func guide_json() {
+	println("{\"cell\":\"the primitive-cell jail\",\"one_liner\":\"prefix any command with cell run -- and it executes inside raw kernel isolation: no root, no daemon, no images, ~4ms\",\"model\":{\"input\":\"any host command + a policy of flags (binds, network, limits)\",\"process\":\"clone into fresh user/pid/mount/ipc/uts/cgroup/net namespaces, assemble a tmpfs rootfs with read-only system binds, pivot_root, scrub the environment, drop fds, install seccomp, exec the payload as pid 1\",\"output\":\"payload stdout/stderr passthrough; payload exit status passthrough; one JSONL audit record per run\",\"trust_boundary\":\"semi-trusted agents and supply-chain nuisance on a shared kernel — NOT a hostile-multi-tenant boundary (a kernel exploit escapes; use a microVM for that)\"},\"loop\":[\"decide what the command may touch: which paths (--bind), whether it needs real network (--net host, off by default), resource caps (--pids, --mem)\",\"run it: cell run [flags] -- cmd args\",\"read the payload output on stdout and the exit status in $? — both pass through unmodified\",\"inspect evidence: cell audit --last 5 shows the JSONL records: policy hash, enforcement outcomes (cgroup enforced/unavailable, landlock applied), duration, exit/signal/stage_fail\"],\"concepts\":{\"primitive_cell\":\"one command, one jail, conjured per-run with zero standing cost — no daemon, no pool, no images\",\"policy_hash\":\"FNV-1a fingerprint of the full config in every audit record; identical invocations share it, any flag change alters it\",\"honest_enforcement\":\"every layer reports what it actually enforced (cgroup enforced/partial/unavailable/disabled, landlock applied/unavailable/off) — a silent security property is treated as a bug\",\"evidence\":\"the audit log is written by the host-side parent after the jail is reaped: failed launches are recorded too, env VALUES never appear (keys only)\"},\"commands\":{\"run\":\"cell run [flags] -- cmd [args...] — execute jailed (see help-json for flags)\",\"audit\":\"cell audit [--last N] [--file PATH] — read the JSONL evidence log\",\"feedback\":\"cell feedback <msg> [--kind bug|idea|praise] [--context c] — report to the relay\",\"version\":\"cell version [--json]\"},\"examples\":[{\"goal\":\"run an untrusted script with no network and no host writes\",\"do\":\"cell run -- python3 sketchy.py\"},{\"goal\":\"let a build write only to the project, with .git protected\",\"do\":\"cell run --bind ~/proj:/work:rw --bind ~/proj/.git:/work/.git:ro --workdir /work -- make\"},{\"goal\":\"cap a memory-hungry job\",\"do\":\"cell run --mem 500M --pids 256 -- python3 train.py\"},{\"goal\":\"check what actually ran yesterday\",\"do\":\"cell audit --last 20\"}],\"gotchas\":[\"memory caps need swap closed too — cell does this for you, but memory.max alone would only swap\",\"pid 1 in the jail is signal-protected by the kernel: a payload without a handler ignores forwarded SIGINT until the grace window escalates to SIGKILL (by design, matches terminals)\",\"writes to /tmp and /dev/shm are always allowed (scratch); --strict-writes restricts everything else to rw binds\",\"--net none still has loopback: 127.0.0.1 works, nothing else does\",\"the payload's exit status passes through 0-127 and can collide with cell's own codes 80/91-95 — the audit record's outcome field is the unambiguous source\",\"landlock cannot express exceptions inside rw areas; use nested ro binds instead (the .git pattern above)\"],\"version\":\"" + version() + "\",\"see_also\":[\"cell help-json\",\"cell audit --last 5\",\"docs/design.md in the cell repo\"]}")
+}
+
+func cmd_guide(a) {
+	human := 0
+	i := 2
+	for i < len(a) {
+		if a[i] == "--human" { human = 1 }
+		i = i + 1
+	}
+	if human == 1 {
+		println("cell — the primitive-cell jail")
+		println("")
+		println("Prefix any command with `cell run --` and it executes inside raw kernel")
+		println("isolation: no root, no daemon, no images, ~4ms. The jail gets fresh")
+		println("namespaces, a tmpfs rootfs with read-only system binds, a scrubbed")
+		println("environment, seccomp, and cgroup limits. Network is loopback-only unless")
+		println("--net host. Writes are read-only except scratch + rw binds.")
+		println("")
+		println("  cell run -- python3 sketchy.py")
+		println("  cell run --bind ~/proj:/work:rw --workdir /work -- make")
+		println("  cell run --mem 500M -- python3 train.py")
+		println("  cell audit --last 5     # the evidence log")
+		println("")
+		println("This is a shared-kernel boundary for semi-trusted agents, not a")
+		println("hostile-multi-tenant boundary. See cell guide (JSON) for the full model.")
+		exit(0)
+	}
+	guide_json()
+}
+
+func audit_path_default() (p) {
+	xdg := env("XDG_STATE_HOME")
+	if xdg != "" { p = xdg + "/cell/audit.jsonl" }
+	else {
+		home := env("HOME")
+		if home == "" { home = "/tmp" }
+		p = home + "/.local/state/cell/audit.jsonl"
+	}
+}
+
+func cmd_audit(a) {
+	file := audit_path_default()
+	lastn := 20
+	i := 2
+	for i < len(a) {
+		if a[i] == "--file" && i + 1 < len(a) {
+			i = i + 1
+			file = a[i]
+		}
+		else if a[i] == "--last" && i + 1 < len(a) {
+			i = i + 1
+			lastn = parse_int(a[i])
+		}
+		i = i + 1
+	}
+	body := read_file(file)
+	if body == "" {
+		err_typed(92, "not_found", "no audit log at " + file, "run a command first: cell run -- echo hi")
+	}
+	lines := split(body, "\n")
+	n := len(lines)
+	start := 0
+	if n > lastn { start = n - lastn - 1 }
+	if start < 0 { start = 0 }
+	for start < n {
+		if lines[start] != "" { println(lines[start]) }
+		start = start + 1
+	}
+}
+
+func cmd_feedback(a) {
+	if len(a) < 3 { fail_usage("usage: cell feedback <message> [--kind bug|idea|praise|note] [--context <what you were doing>]") }
+	msg := a[2]
+	kind := "note"
+	ctx := ""
+	i := 3
+	for i < len(a) {
+		if a[i] == "--kind" && i + 1 < len(a) {
+			i = i + 1
+			kind = a[i]
+		}
+		else if a[i] == "--context" && i + 1 < len(a) {
+			i = i + 1
+			ctx = a[i]
+		}
+		i = i + 1
+	}
+	rep := env("USER")
+	if rep == "" { rep = "agent" }
+	id := nid()
+	payload := "{\"app\":\"cell\",\"version\":\"" + version() + "\",\"kind\":\"" + jesc(kind) + "\",\"message\":\"" + jesc(msg) + "\",\"context\":\"" + jesc(ctx) + "\",\"reporter\":\"" + jesc(rep) + "\",\"id\":\"" + id + "\"}"
+	relay := env("FEEDBACK_RELAY")
+	if relay == "" { relay = "https://feedback.intrane.fr" }
+	relayed := 0
+	if relay != "off" {
+		status, resp, err := http_request("POST", relay + "/v1/feedback", []string{"content-type: application/json"}, payload)
+		if err == "" { if status == 200 { relayed = 1 } }
+	}
+	rl := "false"
+	if relayed == 1 { rl = "true" }
+	println("{\"ok\":true,\"data\":{\"id\":\"" + id + "\",\"stored\":0,\"relayed\":" + str(relayed) + "}}")
 }
 
 func main() {
 	argv := args()
 	if len(argv) < 2 { usage()  exit(80) }
 	if argv[1] == "--help" || argv[1] == "-h" { usage()  exit(0) }
-	if argv[1] == "--help-json" { help_json()  exit(0) }
-	if argv[1] == "version" || argv[1] == "--version" { println("cell 0.1.0")  exit(0) }
+	if argv[1] == "--help-json" || argv[1] == "help-json" { help_json()  exit(0) }
+	if argv[1] == "guide" { cmd_guide(argv)  exit(0) }
+	if argv[1] == "version" || argv[1] == "--version" {
+		jsonmode := 0
+		k := 2
+		for k < len(argv) {
+			if argv[k] == "--json" { jsonmode = 1 }
+			k = k + 1
+		}
+		if jsonmode == 1 { println("{\"ok\":true,\"tool\":\"cell\",\"version\":\"" + version() + "\"}") }
+		else { println("cell " + version()) }
+		exit(0)
+	}
+	if argv[1] == "audit" { cmd_audit(argv)  exit(0) }
+	if argv[1] == "feedback" { cmd_feedback(argv)  exit(0) }
 	if argv[1] != "run" {
-		eprintln("cell: unknown command '" + argv[1] + "' — try cell --help")
-		exit(80)
+		err_typed(80, "invalid_arguments", "unknown command '" + argv[1] + "'", "cell --help")
 	}
 
 	cell_reset()
 	cell_opt_net(0)
+
+	auditpath := audit_path_default()
 
 	// baseline environment first: the jail starts scrubbed, never inheriting
 	// host secrets. putenv applies in array order and later keys win, so user
@@ -108,6 +254,11 @@ func main() {
 			if has_suffix(ms, "G") || has_suffix(ms, "g") { mult = 1073741824  ms = substr(ms, 0, len(ms) - 1) }
 			cell_opt_mem(parse_int(ms) * mult)
 		}
+		else if a == "--audit" && i + 1 < len(argv) {
+			i = i + 1
+			auditpath = argv[i]
+		}
+		else if a == "--no-audit" { auditpath = "" }
 		else if a == "--no-cgroup" { cell_opt_cgroup(0) }
 		else if a == "--strict-writes" { cell_opt_strict_writes(1) }
 		else if a == "--no-seccomp" { cell_opt_seccomp(0) }
@@ -122,6 +273,8 @@ func main() {
 
 	if cmdstart == 0 || cmdstart >= len(argv) { fail_usage("no command — usage: cell run [flags] -- cmd [args...]") }
 
+	cell_opt_audit(auditpath)
+
 	j := cmdstart
 	for j < len(argv) {
 		cell_add_arg(argv[j])
@@ -131,7 +284,22 @@ func main() {
 	rc := cell_run()
 	if rc < 0 {
 		stage := 0 - rc
-		exit(80 + stage)
+		if stage == 1 {
+			err_typed(91, "precondition_failed", "jail setup failed: namespaces/uid-map — unprivileged user namespaces may be unavailable on this host", "check /proc/sys/kernel/unprivileged_userns_clone or run cell feedback")
+		}
+		if stage == 2 {
+			err_typed(92, "precondition_failed", "jail setup failed: rootfs assembly", "cell feedback <message> --kind bug")
+		}
+		if stage == 3 {
+			err_typed(93, "precondition_failed", "jail setup failed: bind mount — does the source path exist?", "ls the host path you passed to --bind")
+		}
+		if stage == 4 {
+			err_typed(94, "precondition_failed", "jail setup failed: pivot_root/seccomp", "cell feedback <message> --kind bug")
+		}
+		if stage == 5 {
+			err_typed(95, "not_found", "jail setup failed: exec — the command does not exist inside the jail", "only /usr /bin /sbin /lib are visible; check the command path")
+		}
+		err_typed(110, "internal_error", "jail setup failed before the clone dance", "cell feedback <message> --kind bug")
 	}
 	exit(int(rc))
 }

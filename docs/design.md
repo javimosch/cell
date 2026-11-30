@@ -120,3 +120,33 @@ different guarantee: writes only in declared areas, full stop.
 **Performance notes:** cgroup cleanup retries and waitpid polling cost 4×
 jail latency (33 ms) — fixed to ~4 ms by a blocking-waitpid fast path and
 cheap leaf cleanup. Measure after every "correctness" change.
+
+## v0.3: evidence (2026-11-30)
+
+The audit record is written by the host-side parent after the jail is reaped,
+never by the payload or the jail init — evidence cannot be tampered with from
+inside. Design rules: best-effort (an audit failure warns but never changes the
+run), complete (failed launches are recorded — a denied launch is evidence),
+secret-aware (env VALUES never appear, only key names; argv is recorded whole
+because a command line is already visible in shell history and ps on the same
+trust domain), append-only (one `open(O_APPEND)` + one `write()`).
+
+The landlock status needed a channel from child to parent for the record, and
+fd hygiene (close_range of everything above fd 3) rules out a new pipe. The
+errpipe — already pinned at fd 3 — carries a single-letter pre-exec status byte
+instead: cell_die failure messages start with a digit, the status byte is a
+letter, and because cell_die is fatal a late failure simply appends behind the
+byte. One pipe, both protocols.
+
+The policy hash is FNV-1a over a canonical serialization of the config. It is
+a fingerprint for answering "did these two runs execute under the same
+policy?", not a security primitive — env values are hashed as keys only, so a
+rotated secret does not invalidate policy comparisons.
+
+cli-output-spec conformance moved the jail-setup exit codes from 81-85 to
+91-95: setup failures are precondition/resource errors, not input validation.
+The payload exit passthrough can still collide with cell's own codes — the
+audit record's outcome field is the unambiguous source, documented in the
+guide. Conformance checked with cli-spec-conformance: output + guide specs all
+pass; the daemon spec is intentionally out of scope (a daemon is a permanent
+non-goal).

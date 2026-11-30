@@ -105,9 +105,9 @@ out=$(tail -1 /tmp/cell-rotest/f)
 rm -rf /tmp/cell-rotest
 check "rw-bind-roundtrip" "after" "$out"
 
-# 18. exec failure is the typed exit 85
+# 18. exec failure is the typed exit 95
 $CELL run -- nonexistent-binary-xyz 2>/dev/null
-check "exec-failure-exit85" "85" "$?"
+check "exec-failure-exit95" "95" "$?"
 
 # 19. hostname isolated + set
 out=$($CELL run -- hostname 2>/dev/null)
@@ -192,6 +192,91 @@ mkdir -p /tmp/cell-proj/.git /tmp/cell-proj/src
 out=$($CELL run --bind /tmp/cell-proj:/work:rw --bind /tmp/cell-proj/.git:/work/.git:ro -- sh -c 'echo x > /work/.git/pwned' 2>&1 | grep -ci read-only)
 rm -rf /tmp/cell-proj
 check "nested-ro-bind-git" "1" "$out"
+
+# 32. audit record: successful run writes valid JSON with correct outcome
+rm -f /tmp/cell-audit-test.jsonl
+$CELL run --audit /tmp/cell-audit-test.jsonl -- sh -c 'exit 7' 2>/dev/null
+out=$(python3 -c "
+import json,sys
+try:
+    r = json.loads(open('/tmp/cell-audit-test.jsonl').read().strip().splitlines()[-1])
+    ok = r['outcome']=={'exit':7} and r['argv']==['sh','-c','exit 7'] and 'policy' in r and 'duration_ms' in r and 'ts' in r
+    print('valid' if ok else 'invalid')
+except Exception as e:
+    print('invalid')
+" 2>/dev/null)
+check "audit-record-valid" "valid" "$out"
+
+# 33. audit record: setup failures are evidence too
+rm -f /tmp/cell-audit-test.jsonl
+$CELL run --audit /tmp/cell-audit-test.jsonl -- nonexistent-binary-xyz 2>/dev/null
+out=$(python3 -c "
+import json
+r = json.loads(open('/tmp/cell-audit-test.jsonl').read().strip().splitlines()[-1])
+print('valid' if r['outcome']=={'stage_fail':5} else 'invalid')
+" 2>/dev/null)
+check "audit-record-failure" "valid" "$out"
+
+# 34. audit record: env values never leak, keys do
+rm -f /tmp/cell-audit-test.jsonl
+CELL_TEST_SECRET=shh-very-secret $CELL run --audit /tmp/cell-audit-test.jsonl --env CELL_TEST_SECRET -- true 2>/dev/null
+if grep -q shh-very-secret /tmp/cell-audit-test.jsonl; then out=leaked; elif grep -q CELL_TEST_SECRET /tmp/cell-audit-test.jsonl; then out=keysonly; else out=missing; fi
+check "audit-secret-hygiene" "keysonly" "$out"
+
+# 35. audit record: same command twice, same policy hash
+rm -f /tmp/cell-audit-test.jsonl
+$CELL run --audit /tmp/cell-audit-test.jsonl -- true 2>/dev/null
+$CELL run --audit /tmp/cell-audit-test.jsonl -- true 2>/dev/null
+out=$(python3 -c "
+import json
+lines=[json.loads(l) for l in open('/tmp/cell-audit-test.jsonl')]
+print('stable' if len(lines)>=2 and lines[-1]['policy']==lines[-2]['policy'] else 'unstable')
+" 2>/dev/null)
+check "audit-policy-stable" "stable" "$out"
+
+# 36. audit record: different flags, different policy hash
+rm -f /tmp/cell-audit-test.jsonl
+$CELL run --audit /tmp/cell-audit-test.jsonl -- true 2>/dev/null
+$CELL run --audit /tmp/cell-audit-test.jsonl --pids 100 -- true 2>/dev/null
+out=$(python3 -c "
+import json
+lines=[json.loads(l) for l in open('/tmp/cell-audit-test.jsonl')]
+print('distinct' if lines[-1]['policy']!=lines[-2]['policy'] else 'same')
+" 2>/dev/null)
+check "audit-policy-distinct" "distinct" "$out"
+rm -f /tmp/cell-audit-test.jsonl
+
+# 37. typed errors: usage errors carry the cli-output-spec error shape on stderr
+out=$($CELL run --bogus-flag 2>&1 | tail -1 | python3 -c "
+import json,sys
+try:
+    r=json.loads(sys.stdin.read())
+    e=r['error']
+    print('shaped' if r['ok']==False and e['code']==80 and 'type' in e and 'suggestions' in e else 'unshaped')
+except Exception:
+    print('unshaped')
+" 2>/dev/null)
+check "typed-error-shape" "shaped" "$out"
+
+# 38. help-json is valid JSON with the spec catalog keys
+out=$($CELL --help-json | python3 -c "
+import json,sys
+r=json.loads(sys.stdin.read())
+print('catalog' if 'commands' in r and 'exit_codes' in r and 'env' in r and 'version' in r else 'incomplete')
+" 2>/dev/null)
+check "help-json-catalog" "catalog" "$out"
+
+# 39. feedback command never fails the caller, even with the relay off
+FEEDBACK_RELAY=off $CELL feedback "harness self-test" >/tmp/cell-fb-out 2>/dev/null
+rc=$?
+out=$(python3 -c "
+import json
+r=json.loads(open('/tmp/cell-fb-out').read())
+print('ok' if r['ok']==True and 'id' in r['data'] else 'bad')
+" 2>/dev/null)
+rm -f /tmp/cell-fb-out
+[ "$rc" = 0 ] || out=nonzero
+check "feedback-never-fails" "ok" "$out"
 
 echo "---"
 echo "pass=$pass fail=$fail"

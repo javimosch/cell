@@ -22,16 +22,19 @@ The jail does what it claims, verifiably:
   workdir protection (the `.git` pattern)
 - waitpid fast path: ~4 ms per jail, 31/31 harness
 
-## v0.3 — evidence · in progress
+## v0.3 — evidence · done
 
 Every execution leaves a record produced by the runtime itself:
 
-- JSONL audit log: timestamp, policy config (binds, net mode, limits,
-  seccomp/landlock state), argv, duration, exit status, enforcement outcome.
-  Default `~/.local/state/cell/audit.jsonl`, opt-out, per-run `--audit PATH`
-- policy hash per record, so "did this run under the same policy?" is answerable
-- cli-output-spec conformance pass (semantic exit codes, typed errors,
-  `--help-json`), feedback command per fleet convention
+- JSONL audit log: timestamp, argv, policy config, cgroup/landlock enforcement
+  outcomes, duration, exit/signal/stage_fail — written by the host parent,
+  secret-aware (env keys only), failures recorded. Default
+  `~/.local/state/cell/audit.jsonl`, `--audit PATH`, `--no-audit`
+- FNV-1a policy hash per record — "same policy?" is answerable
+- cli-output-spec conformance: typed JSON errors, exit code remap 81-85 → 91-95,
+  spec-shaped help-json catalog, `version --json`; cli-guide-spec `guide`
+  command embedded in the binary; checker green on both specs
+- relay-only `feedback` command per cli-feedback-spec
 
 ## v0.4 — networked
 
