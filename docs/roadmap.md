@@ -82,10 +82,6 @@ redaction. Size: large — a design round before any code.
 
 ### Small, real, unglamorous
 
-- **DNS broken even in --net host**: the jail's nsswitch is files-only and
-  no resolv.conf is exposed, so host-net payloads cannot resolve anything.
-  Fix is small (bind host resolv.conf ro in host mode, allow dns in
-  nsswitch) but must stay evidence-compatible. Found while scoping.
 - relay `truncated` flag still appears for connections whose peer never
   closes after half-close; acceptable, documented.
 - musl static blocked by machin's openssl header dependency — upstream

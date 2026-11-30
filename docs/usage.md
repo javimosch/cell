@@ -24,6 +24,14 @@ cell version --json   version information
 | `proxy` | still loopback-only — but the parent accepts connections inside the netns and proxies them with policy + evidence. |
 | `host` | share the host network. Opt-in, unaudited, for when you mean it. |
 
+In `--net host` mode the payload shares the host network wholesale, so name
+resolution behaves like the host's: `/etc/hosts` and `/etc/resolv.conf` are
+bound read-only and nsswitch enables `dns`. In the isolated modes neither
+file exists — there is no route to any nameserver anyway, so resolution
+fails fast instead of hanging. A synthetic `/etc/hosts` with the standard
+localhost entries exists in every mode.
+
+
 ## Flags
 
 ### Isolation and filesystem

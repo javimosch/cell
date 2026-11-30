@@ -269,7 +269,35 @@ static int cell_child(void *unused) {
 	/* A minimal, non-secret /etc. */
 	cell_write_file(CELL_INNER("/etc/passwd"), "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n");
 	cell_write_file(CELL_INNER("/etc/group"), "root:x:0:\nnogroup:x:65534:\n");
-	cell_write_file(CELL_INNER("/etc/nsswitch.conf"), "passwd: files\ngroup: files\nshadow: files\nhosts: files\n");
+	/* Synthetic localhost entries in every mode: non-secret, standard
+	   container practice, and files-only nsswitch cannot answer "localhost"
+	   without them. In host-net mode the host's own /etc/hosts is bound
+	   over this file below. */
+	cell_write_file(CELL_INNER("/etc/hosts"), "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n");
+	/* hosts: dns only when the payload shares the host network — in the
+	   isolated modes there is no route to any nameserver, so files-only
+	   fails fast instead of hanging on unreachable DNS. */
+	if (cell_cfg.net == 1)
+		cell_write_file(CELL_INNER("/etc/nsswitch.conf"), "passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n");
+	else
+		cell_write_file(CELL_INNER("/etc/nsswitch.conf"), "passwd: files\ngroup: files\nshadow: files\nhosts: files\n");
+
+	/* --net host: the payload already shares the host network wholesale, so
+	   name resolution must behave the way it does on the host. Both files
+	   are non-secret (nameserver addresses, local name overrides) and describe
+	   a network the payload can already reach; bound read-only over the
+	   synthetic defaults. systemd-resolved symlinks resolve through mount(2)
+	   and the loopback stub at 127.0.0.53 is reachable because host mode
+	   shares loopback too. */
+	if (cell_cfg.net == 1) {
+		if (lstat("/etc/hosts", &st) == 0)
+			cell_bind("/etc/hosts", CELL_INNER("/etc/hosts"), 0);
+		if (lstat("/etc/resolv.conf", &st) == 0) {
+			int fd = open(CELL_INNER("/etc/resolv.conf"), O_WRONLY | O_CREAT | O_EXCL, 0644);
+			if (fd >= 0) close(fd);
+			cell_bind("/etc/resolv.conf", CELL_INNER("/etc/resolv.conf"), 0);
+		}
+	}
 
 	/* /dev: the safe subset, individually bound (mknod is impossible in a
 	   user namespace, but bind-mounting the host's nodes is not). */

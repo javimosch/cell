@@ -373,6 +373,22 @@ fi
 kill $srvpid 2>/dev/null
 rm -f $EAUDIT /tmp/egress-fixture.txt /tmp/pub-test.txt
 
+# 48. localhost resolves even in files-only nsswitch mode (synthetic /etc/hosts)
+out=$($CELL run -- sh -c 'getent hosts localhost >/dev/null 2>&1 && echo resolved || echo failed' 2>/dev/null)
+check "localhost-resolves" "resolved" "$out"
+
+# 49. no resolv.conf leak into isolated jails: default mode must not expose it
+out=$($CELL run -- cat /etc/resolv.conf 2>&1 | grep -v "^cell: warning" | head -1)
+check "no-resolv-conf-isolated" "cat: /etc/resolv.conf: No such file or directory" "$out"
+
+# 50. --net host: DNS resolution works like the host (skipped when host cannot resolve)
+if getent hosts example.com >/dev/null 2>&1; then
+out=$(timeout 10 $CELL run --net host -- sh -c 'getent hosts example.com >/dev/null 2>&1 && echo resolved || echo failed' 2>/dev/null)
+check "dns-host-mode-resolves" "resolved" "$out"
+else
+echo "skip dns-host-mode-resolves (host cannot resolve)"
+fi
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
