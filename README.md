@@ -1,5 +1,7 @@
 # cell
 
+**[javimosch.github.io/cell](https://javimosch.github.io/cell/)** — documentation, quickstart, security model
+
 The primitive-cell jail: a single 41 KB binary that runs a command inside raw
 Linux kernel isolation — no daemon, no root, no runtime dependencies, no Docker.
 
