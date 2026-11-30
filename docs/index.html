@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cell — rootless kernel isolation for semi-trusted commands</title>
 <meta name="description" content="cell jails any command in raw Linux kernel isolation. One small binary, ~4ms per jail, no root, no daemon, no Docker.">
+<link rel="icon" type="image/svg+xml" href="/cell/favicon.svg">
+<link rel="apple-touch-icon" href="/cell/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="cell — rootless kernel isolation for semi-trusted commands">
+<meta property="og:description" content="Jail any command in raw Linux namespaces — pivot_root, seccomp, cgroup caps, mediated egress — in ~4ms. One small binary, no root, no daemon, no Docker.">
+<meta property="og:url" content="https://javimosch.github.io/cell/">
+<meta property="og:image" content="https://javimosch.github.io/cell/og.png">
+<meta name="twitter:card" content="summary_large_image">
 <style>
   :root {
     --bg: #0b0e14; --bg2: #11151f; --bg3: #171c29;
@@ -143,6 +151,7 @@
 <div class="wrap">
 
 <div class="hero">
+  <img src="/cell/icon.svg" width="120" alt="cell logo" style="margin-bottom:22px">
   <div class="badge">v0.5 · 48/48 threat checks · 7/7 mutants caught</div>
   <h1>Kernel isolation for<br><span class="grad">semi-trusted commands</span></h1>
   <p class="sub">

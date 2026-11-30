@@ -1,5 +1,7 @@
 # cell
 
+<p align="center"><img src="docs/icon.svg" width="112" alt="cell — a membrane-bound cell, the isolation boundary"></p>
+
 **[javimosch.github.io/cell](https://javimosch.github.io/cell/)** — documentation, quickstart, security model
 
 The primitive-cell jail: a single 41 KB binary that runs a command inside raw
