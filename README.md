@@ -63,9 +63,8 @@ connection decision is an audit record: host, ip, port, action, byte counts.
 Limits: proxy-unaware programs get nothing (that is the point); no arbitrary
 TCP/UDP; CONNECT tunnels TLS end-to-end so the proxy cannot inspect or inject
 inside TLS — credential brokerage is a different design (a plain local endpoint
-the parent upgrades); a relay goroutine can leak up to its 300 s socket timeout
-because machin close() does not wake a blocked read (fixed upstream when
-`sock_shutdown` lands).
+the parent upgrades). The relay uses machin 0.149 sock_read/sock_shutdown for
+proper TCP half-close semantics.
 
 Granular write control inside a workdir needs no special machinery: nest binds —
 `--bind ~/proj:/work:rw --bind ~/proj/.git:/work/.git:ro` makes code writable
@@ -109,7 +108,7 @@ launch is evidence. Environment variable *values* never appear, only key names.
 ## Build and test
 
 ```
-./build.sh          # needs machin on PATH; produces build/cell
+./build.sh          # needs machin >= 0.149 on PATH; produces build/cell
 ./tests/threat.sh   # 20 containment checks
 ```
 

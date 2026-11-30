@@ -48,13 +48,21 @@ policy/relay layer. The harness caught a critical bug during development:
 CLONE_NEWNET was only applied to net=none, so proxy mode briefly shared the
 host network — evidence the harness earns its keep.
 
-## v0.5 — hardened edges
+## v0.5 — hardened edges — done 2026-11-30
 
-- multi-host verification matrix (rbm machines, AMD/Intel, kernel spread —
-  seccomp and userns behavior are host-sensitive)
-- mutant testing in the sosie/machina style: planted shim bugs must fail the
-  harness
-- static build option, cli-update-spec self-update if distribution warrants it
+- multi-host matrix done: 5 hosts, 3 real bugs found and fixed (pre-6.6
+  remount locked-flags EPERM, RHEL CA layout, relay amputation of TLS
+  tunnels), one capability boundary mapped (unprivileged LXC without
+  nesting=1 blocks userns entirely — rbm21/rbm4 cannot run cell). Harness is
+  now capability-aware (skips, never silent failures). Full details in
+  design.md v0.5 section.
+- mutant testing done: 7/7 planted mutants caught.
+- static build: works and matrix-verified on 5 glibc hosts; distribution
+  stays dynamic + static-convenience with the documented glibc-NSS caveat.
+  musl blocked by machin's openssl header dependency. cli-update-spec
+  deferred until distribution exists.
+- consequence: **cell now requires machin >= 0.149** (sock_read/sock_shutdown/
+  dial_timeout) — the relay rewrite depends on them.
 
 ## Non-goals, permanently
 

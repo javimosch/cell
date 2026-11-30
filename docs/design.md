@@ -179,3 +179,71 @@ sock_shutdown lands); egress records race the reaper, so the parent grants a
 2 s grace for in-flight connections; CONNECT tunnels are TLS-end-to-end
 opaque, so credential brokerage needs a different design — a plain local
 endpoint the parent upgrades, which is the v0.5-shaped question.
+
+## v0.5: multi-host matrix + hardened edges (2026-11-30)
+
+**The matrix justified itself completely.** Five hosts, three real bugs found,
+one capability boundary mapped. Green on the dev laptop proved nothing.
+
+### Matrix results (final)
+
+| host | kernel | CPU | result |
+|---|---|---|---|
+| dev laptop | 6.8 | Intel | 48/48 (reference) |
+| vps1 | 6.8.0-147-generic | Xeon Skylake | 45 pass + 3 skips, 0 fail |
+| aws-gpstrack-dev | 6.1.188-amzn2023 | Xeon Platinum 8259CL | 45 pass + 3 skips, 0 fail |
+| dk1 | 6.8.0-100-generic | Xeon E5-2699 v4 | 42 pass + 6 skips, 0 fail |
+| rbm21 / rbm4 | 6.17.2-1-pve | i5-13400T / i5-12400T | **cannot run** — see below |
+
+### What the matrix caught
+
+1. **ro-bind remount EPERM on pre-6.6 kernels** (aws, 6.1-amzn). In a user
+   namespace the kernel force-applies nosuid/nodev to binds of host filesystems
+   and *locks* them; a remount that omits the locked flags reads as an attempt
+   to clear them → EPERM. util-linux survives by copying existing flags into
+   the remount; the shim now reads the bind target's flags back from mountinfo
+   and carries them. Newer kernels relaxed this, which is why it never failed
+   on 6.8/6.17 — kernel-behavior drift invisible to single-host testing.
+2. **RHEL-family CA layout** (aws). curl there is compiled against
+   `/etc/pki/tls/certs/ca-bundle.crt` and never looks at the Debian path. The
+   jail now exposes `/etc/pki/tls/certs` and `/etc/pki/ca-trust` when present —
+   explicitly *not* `/etc/pki/tls/private`, which is exactly the kind of host
+   secret the jail exists to hide.
+3. **TLS tunnels amputated by the relay** (aws fast-path timing). This was the
+   documented machin 0.148 defect: `read_bytes` returns empty for EOF, timeout
+   *and* reset, so the pump treated transient conditions as end-of-stream and
+   the teardown killed both sockets mid-handshake (bytes_u2c 1448 then death).
+   machin 0.149.0 released mid-session (the kvm-egress coordination work) with
+   `sock_read`/`sock_shutdown`/`dial_timeout`; the relay was rewritten on them:
+   terminal-only loop exit, proper TCP half-close propagation instead of
+   amputation, bounded dial with failure reasons in evidence. bytes_u2c jumped
+   to 5080 and TLS completes. **cell now requires machin ≥ 0.149 to build.**
+4. **The LXC boundary** (rbm21, rbm4): both are Proxmox LXC containers without
+   `nesting=1` in their features — user namespaces are blocked by the container
+   runtime itself (`unshare` fails even as root). No kernel sysctl can fix it;
+   it is a host-configuration capability boundary. cell cannot run inside an
+   unprivileged LXC unless the host operator enables nesting. Documented, not
+   worked around — rbm21 is the AM production worker and not ours to reconfigure.
+5. **Harness host-capability artifacts**: dk1 runs as root with no cgroup
+   delegation (honest detection warned correctly) and its primary IP is public,
+   so "LAN is RFC1918" test premises are wrong there. The harness is now
+   capability-aware: cgroup tests skip when delegation is absent, LAN tests
+   skip when the host IP is not private. Skips are visible, never silent.
+
+### Mutant testing
+
+7/7 planted mutants caught by the harness (no NEWNET, no seccomp, no pivot
+detach, env leak, fd leak, policy bypass, audit inversion). The harness
+provably fails when isolation breaks — the sosie-style negative control.
+
+### Operational findings
+
+- remotecmd `cp` leaks the destination fd in the daemon, leaving freshly copied
+  binaries ETXTBSY. Workaround: copy to a staging name, `cp` on-target (a fresh
+  inode — `mv` is NOT enough, the leaked fd follows the inode). Reported shape
+  for a remotecmd fix.
+- The static binary works everywhere tested (5 host glibcs) — but that is
+  because the matrix hosts all have glibc whose runtime NSS modules match
+  closely enough. musl remains blocked by machin's openssl header dependency.
+  Default distribution stays dynamic + static-convenience binary with the
+  documented caveat.

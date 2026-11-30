@@ -68,17 +68,22 @@ func ip_parse(s) (ip) {
 
 // pump copies one direction of the tunnel. arena per read: a long-lived relay
 // goroutine otherwise keeps every read buffer (machin-support finding).
+// sock_read (machin 0.149) is mandatory here: read_bytes cannot tell EOF from
+// a timeout or a reset, so a relay built on it amputates live transfers —
+// observed in the wild as TLS handshakes dying after one round trip on fast
+// networks (aws multi-host matrix, kernel 6.1). Only a real terminal condition
+// ends the loop now.
 func pump(src, dst, done, tag) {
 	n := 0
 	more := 1
 	for more == 1 {
 		arena {
-			b := read_bytes(src)
-			if len(b) == 0 { more = 0 }
-			else {
+			b, r := sock_read(src)
+			if len(b) > 0 {
 				write_bytes(dst, b)
 				n = n + len(b)
 			}
+			if r != "" { more = 0 }
 		}
 	}
 	done <- tag + ":" + str(n)
@@ -189,10 +194,10 @@ func proxy_conn_inner(c) {
 		return
 	}
 
-	up := dial(ipstr, port)
+	up, derr := dial_timeout(ipstr, port, 10000)
 	if up < 0 {
 		write(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
-		egress_audit(host, ipstr, port, "dial-failed", 0, 0, now_ms() - t0, "")
+		egress_audit(host, ipstr, port, "dial-failed", 0, 0, now_ms() - t0, ",\"reason\":\"" + derr + "\"")
 		close(c)
 		return
 	}
@@ -210,31 +215,57 @@ func proxy_conn_inner(c) {
 	done := make(chan string)
 	go pump(c, up, done, "c2u")
 	go pump(up, c, done, "u2c")
-	// close() does not wake a blocked read in machin 0.148: when one direction
-	// ends the other leaks until its 300s socket timeout. Bounded, documented,
-	// fixed upstream when sock_shutdown lands. Byte counts are lower bounds.
+	// When one direction ends, propagate end-of-stream with sock_shutdown
+	// rather than amputating the survivor: the peer learns no more bytes are
+	// coming yet bytes in flight still drain (proper TCP half-close). Killing
+	// both sockets here corrupts any protocol whose close is asymmetric.
 	first := <-done
-	close(c)
-	close(up)
 	c2u := 0
 	u2c := 0
-	if has_prefix(first, "c2u:") { c2u = parse_int(substr(first, 4, len(first))) }
-	else { u2c = parse_int(substr(first, 4, len(first))) }
-	note := ",\"truncated\":true"
+	if has_prefix(first, "c2u:") {
+		c2u = parse_int(substr(first, 4, len(first)))
+		sock_shutdown(up, "write")
+	} else {
+		u2c = parse_int(substr(first, 4, len(first)))
+		sock_shutdown(c, "write")
+	}
+	// Drain window: the surviving direction normally finishes fast once the
+	// peer sees EOF. Cap it — a silent peer must not pin the audit record for
+	// the 300s socket timeout. On timeout, shutdown(both) wakes the stranded
+	// read on Linux so final byte counts are accurate before close.
+	note := ""
 	waited := 0
 	gotsecond := 0
-	for waited < 2000 && gotsecond == 0 {
+	for waited < 5000 && gotsecond == 0 {
 		select {
 		case second := <-done:
 			if has_prefix(second, "c2u:") { c2u = parse_int(substr(second, 4, len(second))) }
 			else { u2c = parse_int(substr(second, 4, len(second))) }
 			gotsecond = 1
-			note = ""
 		default:
 			sleep(50)
 			waited = waited + 50
 		}
 	}
+	if gotsecond == 0 {
+		note = ",\"truncated\":true"
+		sock_shutdown(c, "both")
+		sock_shutdown(up, "both")
+		waited = 0
+		for waited < 500 && gotsecond == 0 {
+			select {
+			case second := <-done:
+				if has_prefix(second, "c2u:") { c2u = parse_int(substr(second, 4, len(second))) }
+				else { u2c = parse_int(substr(second, 4, len(second))) }
+				gotsecond = 1
+			default:
+				sleep(50)
+				waited = waited + 50
+			}
+		}
+	}
+	close(c)
+	close(up)
 	egress_audit(host, ipstr, port, action, c2u, u2c, now_ms() - t0, note)
 }
 

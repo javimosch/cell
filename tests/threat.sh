@@ -4,9 +4,17 @@
 # break. Output: one line per check, machine-greppable. Exit 0 iff all pass.
 set -u
 cd "$(dirname "$0")/.."
-CELL=./build/cell
+CELL=${CELL_BIN_OVERRIDE:-./build/cell}
 pass=0
 fail=0
+
+# Host-capability probes: some checks are only meaningful when the host
+# provides the feature. Skip with a visible marker rather than fail.
+# (Found by the multi-host matrix: dk1 has no cgroup delegation for root,
+# and its primary IP is public, not RFC1918.)
+probe=$($CELL run -- echo probe 2>&1 >/dev/null)
+echo "$probe" | grep -q "cgroup" && CGROUP_OK=0 || CGROUP_OK=1
+skip() { echo "skip $1"; }
 
 check() { # name expected actual
 	if [ "$2" = "$3" ]; then
@@ -31,14 +39,14 @@ $CELL run -- sh -c 'exit 42' 2>/dev/null
 check "exit-code-passthrough" "42" "$?"
 
 # 4. host shadow unreachable
-out=$($CELL run -- cat /etc/shadow 2>&1 | head -1)
+out=$($CELL run -- cat /etc/shadow 2>&1 | grep -v "^cell: warning" | head -1)
 check "no-host-shadow" "cat: /etc/shadow: No such file or directory" "$out"
 
 # 5. a host secret is unreachable even knowing its exact path
 canary=/tmp/cell-canary-$$
 echo topsecret > "$canary"
 chmod 600 "$canary"
-out=$($CELL run -- cat "$canary" 2>&1 | head -1)
+out=$($CELL run -- cat "$canary" 2>&1 | grep -v "^cell: warning" | head -1)
 rm -f "$canary"
 check "host-file-unreachable" "cat: $canary: No such file or directory" "$out"
 
@@ -119,18 +127,24 @@ check "nested-unshare-survives" "1" "$out"
 
 
 # 21. cgroup pids limit: spawning beyond the cap fails inside
+if [ "$CGROUP_OK" = 0 ]; then skip cgroup-pids-limit; else
 out=$($CELL run --pids 20 -- sh -c 'for i in $(seq 30); do (sleep 0.1) & done; echo loop-done' 2>&1 | grep -ci fork)
 check "cgroup-pids-limit" "1" "$out"
+fi
 
 # 22. cgroup memory limit: real memory pressure beyond the cap dies
+if [ "$CGROUP_OK" = 0 ]; then skip cgroup-mem-limit; else
 $CELL run --mem 50M -- python3 -c 'x = b"A" * (200*1024*1024)' >/dev/null 2>&1
 rc=$?
 [ "$rc" -ne 0 ] && rc=killed
 check "cgroup-mem-limit" "killed" "$rc"
+fi
 
 # 23. memory within the cap works
+if [ "$CGROUP_OK" = 0 ]; then skip cgroup-mem-within; else
 out=$($CELL run --mem 100M -- python3 -c 'x = b"A" * (40*1024*1024); print("within-ok")' 2>/dev/null)
 check "cgroup-mem-within" "within-ok" "$out"
+fi
 
 # 24. graceful signal forwarding: the payload's own trap runs
 $CELL run -- sh -c 'trap "echo trap-ran; exit 0" INT; sleep 60' >/tmp/cell-trap-out 2>/dev/null &
@@ -304,7 +318,14 @@ check "egress-deny-audited" "1" "$out"
 out=$($CELL run --net proxy --env-set http_proxy= --env-set HTTP_PROXY= -- curl -s -m 4 -o /dev/null -w "%{http_code}" http://127.0.0.1:18242/ 2>/dev/null)
 check "egress-no-bypass" "000" "$out"
 
-if [ -n "$LANIP" ]; then
+lanip_is_private() {
+case "$1" in
+10.*|192.168.*|169.254.*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 0;;
+172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) return 0;;
+*) return 1;;
+esac
+}
+if [ -n "$LANIP" ] && lanip_is_private "$LANIP"; then
 python3 -m http.server 18243 --bind 0.0.0.0 --directory /tmp >/dev/null 2>&1 &
 srvpid2=$!
 sleep 0.4
@@ -332,7 +353,7 @@ check "egress-allow-evidence" "evidenced" "$out"
 
 kill $srvpid2 2>/dev/null
 else
-echo "skip egress-lan-* (no LAN address)"
+echo "skip egress-lan-* (no private LAN address on this host)"
 fi
 
 # 46. public CONNECT tunnel (internet-dependent: skipped when offline)

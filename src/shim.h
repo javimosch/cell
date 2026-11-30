@@ -66,13 +66,56 @@ static void cell_write_file(const char *path, const char *content) {
 	close(fd);
 }
 
+/* Locked mount flags of a bind target, read back from mountinfo. In a user
+   namespace the kernel force-applies nosuid/nodev(/noexec) to binds of host
+   filesystems and locks them: a remount that omits them is treated as an
+   attempt to clear a locked flag and fails EPERM on kernels before the 6.6-era
+   relaxation (found on Amazon Linux 6.1 — matrix-tested). util-linux survives
+   this by copying the existing flags into the remount; so do we. */
+static unsigned long cell_mount_flags_of(const char *target) {
+	unsigned long flags = 0;
+	FILE *f = fopen("/proc/self/mountinfo", "r");
+	if (!f) return 0;
+	char line[2048];
+	size_t tl = strlen(target);
+	while (fgets(line, sizeof line, f)) {
+		/* field 5 is the mount point; cheap scan: " <target> " bounded by spaces */
+		char *p = line;
+		int field = 0;
+		char *mp = NULL, *opts = NULL;
+		while (*p && field < 9) {
+			while (*p == ' ') p++;
+			char *start = p;
+			while (*p && *p != ' ') p++;
+			field++;
+			if (field == 5) mp = start;
+			if (field == 6) { opts = start; char *e = p; if (*e) *e = 0; 
+				if (mp && strncmp(mp, target, tl) == 0 && (mp[tl] == ' ' || mp[tl] == 0)) {
+					if (strstr(opts, "nosuid")) flags |= MS_NOSUID;
+					if (strstr(opts, "nodev")) flags |= MS_NODEV;
+					if (strstr(opts, "noexec")) flags |= MS_NOEXEC;
+					fclose(f);
+					return flags;
+				}
+				break;
+			}
+			if (*p) p++;
+		}
+	}
+	fclose(f);
+	return 0;
+}
+
 /* Bind-mount src onto dst inside the new root; ro binds get a remount because
    the read-only flag does not apply on the initial bind. */
 static void cell_bind(const char *src, const char *dst, int rw) {
 	if (mount(src, dst, NULL, MS_BIND | MS_REC, NULL) != 0)
 		cell_die(CELL_STAGE_BIND, errno, src);
-	if (!rw && mount(NULL, dst, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0)
-		cell_die(CELL_STAGE_BIND, errno, dst);
+	if (!rw) {
+		unsigned long locked = cell_mount_flags_of(dst);
+		if (mount(NULL, dst, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | locked, NULL) != 0)
+			cell_die(CELL_STAGE_BIND, errno, dst);
+	}
 }
 
 /* /bin, /sbin, /lib, /lib64 are symlinks into /usr on most modern systems:
@@ -201,11 +244,26 @@ static int cell_child(void *unused) {
 	}
 	/* The public CA bundle: TLS payloads need it, and it is the one part of
 	   /etc that is definitionally non-secret. certs/ symlinks point into
-	   /usr/share/ca-certificates, already covered by the read-only /usr. */
+	   /usr/share/ca-certificates, already covered by the read-only /usr.
+	   Distro layouts differ (multi-host matrix, aws/Amazon Linux): Debian
+	   tools read /etc/ssl/certs, RHEL-family curl is compiled against
+	   /etc/pki/tls/certs/ca-bundle.crt and never looks anywhere else. Expose
+	   both public-CA paths when present — but never /etc/pki/tls/private,
+	   which is exactly the kind of host secret the jail exists to hide. */
 	if (lstat("/etc/ssl/certs", &st) == 0 && S_ISDIR(st.st_mode)) {
 		cell_mkdir(CELL_INNER("/etc/ssl"), 0755);
 		cell_mkdir(CELL_INNER("/etc/ssl/certs"), 0755);
 		cell_bind("/etc/ssl/certs", CELL_INNER("/etc/ssl/certs"), 0);
+	}
+	if (lstat("/etc/pki/tls/certs", &st) == 0 && S_ISDIR(st.st_mode)) {
+		cell_mkdir(CELL_INNER("/etc/pki"), 0755);
+		cell_mkdir(CELL_INNER("/etc/pki/tls"), 0755);
+		cell_mkdir(CELL_INNER("/etc/pki/tls/certs"), 0755);
+		cell_bind("/etc/pki/tls/certs", CELL_INNER("/etc/pki/tls/certs"), 0);
+	}
+	if (lstat("/etc/pki/ca-trust", &st) == 0 && S_ISDIR(st.st_mode)) {
+		cell_mkdir(CELL_INNER("/etc/pki/ca-trust"), 0755);
+		cell_bind("/etc/pki/ca-trust", CELL_INNER("/etc/pki/ca-trust"), 0);
 	}
 
 	/* A minimal, non-secret /etc. */
