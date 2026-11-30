@@ -264,7 +264,8 @@
   <h2>Honest limits</h2>
   <div class="honest">
     <h3>What cell is not</h3>
-    <p><strong>Not a hostile-multi-tenant boundary.</strong> The payload shares your kernel — a kernel exploit inside the jail is a host compromise. cell is for <strong>semi-trusted</strong> code: the kind that isn't exploiting zero-days but absolutely will read your <code>~/.ssh</code>, your env tokens and your network if you let it.</p>
+    <p><strong>Not a hostile-multi-tenant boundary.</strong> The payload shares your kernel — a kernel exploit inside the jail is a host compromise. cell is for <strong>semi-trusted</strong> code: the kind that isn't exploiting zero-days but absolutely will read your <code>~/.ssh</code>, your env tokens and your network if you let it. The VM end of the spectrum is being explored in
+    <a href="https://javimosch.github.io/spore/">spore</a>, a small KVM supervisor in machin that brings its own kernel — early research, not a product.</p>
     <ul>
       <li>No image format, no registry, no orchestration — deliberately, permanently. That's the Docker trap.</li>
       <li>Egress mediation covers proxy-aware HTTP/HTTPS only; no arbitrary TCP/UDP.</li>

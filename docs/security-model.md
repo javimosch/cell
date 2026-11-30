@@ -39,7 +39,10 @@ it. The matrix runs across kernels 6.1–6.17 on bare metal, cloud VPS and EC2.
 **Not a hostile-multi-tenant boundary.** The payload shares your kernel. A
 kernel exploit inside the jail is a host compromise. This is the honest
 shared-kernel caveat, stated permanently — if you need hardware-virtualization
-isolation you need a VM, not a namespace jail.
+isolation you need a VM, not a namespace jail. The VM end of that
+spectrum is being explored in [spore](https://javimosch.github.io/spore/),
+a small KVM supervisor in machin that brings its own kernel — early
+research, not a product, and not a proven isolation boundary.
 
 **Not a sandbox for unknown-untrusted malware.** Semi-trusted means: code
 that isn't actively exploiting kernel zero-days but absolutely will try to

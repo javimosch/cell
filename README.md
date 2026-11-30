@@ -109,6 +109,13 @@ launch is evidence. Environment variable *values* never appear, only key names.
 - egress mediation covers proxy-aware HTTP/HTTPS only; no arbitrary TCP/UDP/DNS
 - x86-64 only (seccomp arch check kills everything else by design)
 
+## Related
+
+[spore](https://javimosch.github.io/spore/) explores the other end of the
+isolation spectrum: a small KVM supervisor, also in machin, that brings
+its own kernel instead of sharing the host's. Early research, not a
+product. cell shares the host's kernel; spore doesn't.
+
 ## Build and test
 
 ```

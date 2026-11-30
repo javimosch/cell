@@ -71,6 +71,9 @@ three real bugs invisible to single-host testing.
   — what cell is and is not for
 - [roadmap.md](https://github.com/javimosch/cell/blob/main/docs/roadmap.md)
   — where it's going, including the credential-brokerage design question
+- [spore](https://javimosch.github.io/spore/) — sibling research at the
+  other end of the spectrum: a KVM supervisor that brings its own kernel
+  instead of sharing the host's. Early research, not a product
 
 ## Contributing
 
