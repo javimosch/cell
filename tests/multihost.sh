@@ -8,10 +8,14 @@
 # name and mv on-target — mv is NOT enough — the leaked fd follows the inode. cp on-target creates a fresh inode with no writers.
 set -u
 cd "$(dirname "$0")/.."
-TARGETS="${CELL_TARGETS:-rbm21 dk1 vps1 aws-gpstrack-dev rbm4}"
+# No default targets: point CELL_TARGETS at your own hosts, space-separated.
+TARGETS="${CELL_TARGETS:-}"
 BIN="${CELL_STATIC:-/tmp/cell-static}"
 if [ ! -x "$BIN" ]; then
     echo "missing static binary at $BIN" >&2; exit 1
+fi
+if [ -z "$TARGETS" ]; then
+    echo "set CELL_TARGETS to a space-separated host list (remotecmd target names)" >&2; exit 1
 fi
 
 for t in $TARGETS; do

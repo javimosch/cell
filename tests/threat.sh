@@ -10,7 +10,7 @@ fail=0
 
 # Host-capability probes: some checks are only meaningful when the host
 # provides the feature. Skip with a visible marker rather than fail.
-# (Found by the multi-host matrix: dk1 has no cgroup delegation for root,
+# (Found by the multi-host matrix: a bare-metal host has no cgroup delegation for root,
 # and its primary IP is public, not RFC1918.)
 probe=$($CELL run -- echo probe 2>&1 >/dev/null)
 echo "$probe" | grep -q "cgroup" && CGROUP_OK=0 || CGROUP_OK=1

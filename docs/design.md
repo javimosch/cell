@@ -190,10 +190,10 @@ one capability boundary mapped. Green on the dev laptop proved nothing.
 | host | kernel | CPU | result |
 |---|---|---|---|
 | dev laptop | 6.8 | Intel | 48/48 (reference) |
-| vps1 | 6.8.0-147-generic | Xeon Skylake | 45 pass + 3 skips, 0 fail |
-| aws-gpstrack-dev | 6.1.188-amzn2023 | Xeon Platinum 8259CL | 45 pass + 3 skips, 0 fail |
-| dk1 | 6.8.0-100-generic | Xeon E5-2699 v4 | 42 pass + 6 skips, 0 fail |
-| rbm21 / rbm4 | 6.17.2-1-pve | i5-13400T / i5-12400T | **cannot run** — see below |
+| cloud VPS | 6.8.0-147-generic | Xeon Skylake | 45 pass + 3 skips, 0 fail |
+| aws EC2 (Amazon Linux) | 6.1.188-amzn2023 | Xeon Platinum 8259CL | 45 pass + 3 skips, 0 fail |
+| bare-metal server | 6.8.0-100-generic | Xeon E5-2699 v4 | 42 pass + 6 skips, 0 fail |
+| two Proxmox LXC containers | 6.17.2-1-pve | i5-13400T / i5-12400T | **cannot run** — see below |
 
 ### What the matrix caught
 
@@ -218,13 +218,13 @@ one capability boundary mapped. Green on the dev laptop proved nothing.
    terminal-only loop exit, proper TCP half-close propagation instead of
    amputation, bounded dial with failure reasons in evidence. bytes_u2c jumped
    to 5080 and TLS completes. **cell now requires machin ≥ 0.149 to build.**
-4. **The LXC boundary** (rbm21, rbm4): both are Proxmox LXC containers without
+4. **The LXC boundary**: the two Proxmox LXC containers in the matrix run without
    `nesting=1` in their features — user namespaces are blocked by the container
    runtime itself (`unshare` fails even as root). No kernel sysctl can fix it;
    it is a host-configuration capability boundary. cell cannot run inside an
    unprivileged LXC unless the host operator enables nesting. Documented, not
-   worked around — rbm21 is the AM production worker and not ours to reconfigure.
-5. **Harness host-capability artifacts**: dk1 runs as root with no cgroup
+   worked around; enabling nesting is a host-operator decision, documented as such.
+5. **Harness host-capability artifacts**: the bare-metal host runs as root with no cgroup
    delegation (honest detection warned correctly) and its primary IP is public,
    so "LAN is RFC1918" test premises are wrong there. The harness is now
    capability-aware: cgroup tests skip when delegation is absent, LAN tests

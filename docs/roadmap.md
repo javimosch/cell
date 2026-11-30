@@ -53,7 +53,7 @@ host network — evidence the harness earns its keep.
 - multi-host matrix done: 5 hosts, 3 real bugs found and fixed (pre-6.6
   remount locked-flags EPERM, RHEL CA layout, relay amputation of TLS
   tunnels), one capability boundary mapped (unprivileged LXC without
-  nesting=1 blocks userns entirely — rbm21/rbm4 cannot run cell). Harness is
+  nesting=1 blocks userns entirely — unprivileged LXC containers cannot run cell). Harness is
   now capability-aware (skips, never silent failures). Full details in
   design.md v0.5 section.
 - mutant testing done: 7/7 planted mutants caught.
@@ -63,6 +63,49 @@ host network — evidence the harness earns its keep.
   deferred until distribution exists.
 - consequence: **cell now requires machin >= 0.149** (sock_read/sock_shutdown/
   dial_timeout) — the relay rewrite depends on them.
+
+## Remaining scope (assessed 2026-11-30, post-v0.5)
+
+Sized honestly. Nothing here blocks cell being useful today.
+
+### v0.6 candidate — credential brokerage (the strategic one)
+
+CONNECT tunnels TLS end-to-end, so the parent proxy can meter but never
+inject: a payload that needs a GitHub token must carry it inside the jail,
+which defeats the isolation point. The direction already sketched in
+design.md: payload talks plain HTTP to a loopback endpoint, the parent
+terminates policy, injects the credential host-side, and upgrades to TLS
+upstream. The jail never sees the secret. This is the evidence-layer wedge
+the sosie go/no-go left standing. Open design questions: header-injection
+grammar per service, mitm-vs-plain upgrade tradeoffs, how evidence records
+redaction. Size: large — a design round before any code.
+
+### Small, real, unglamorous
+
+- **DNS broken even in --net host**: the jail's nsswitch is files-only and
+  no resolv.conf is exposed, so host-net payloads cannot resolve anything.
+  Fix is small (bind host resolv.conf ro in host mode, allow dns in
+  nsswitch) but must stay evidence-compatible. Found while scoping.
+- relay `truncated` flag still appears for connections whose peer never
+  closes after half-close; acceptable, documented.
+- musl static blocked by machin's openssl header dependency — upstream
+  machin issue, not ours.
+
+### Conditional — only if distribution warrants
+
+- cli-update-spec self-update, release binaries, install.sh. Distribution
+  itself starts with the public repo (2026-11-30).
+
+### Coordination items (not cell code)
+
+- src/proxy.src is the shared MFL policy/relay component machina's
+  coordination note predicted — offer it when kvm-net TCP lands.
+- remotecmd cp fd leak (ETXTBSY on fresh copies) — report/fix in remotecmd.
+
+### Watch items, unchanged
+
+machina kvm-net TCP milestone, demand for application-level egress evidence,
+organic cell usage.
 
 ## Non-goals, permanently
 
