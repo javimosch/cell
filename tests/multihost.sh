@@ -3,7 +3,10 @@
 # target via remotecmd, run the threat harness there. Seccomp arch behavior,
 # userns availability, cgroup delegation and landlock ABI are host-sensitive.
 #
-# remotecmd caveat (found 2026-11-30): the daemon holds the cp destination fd
+# remotecmd caveat (found 2026-11-30): the daemon holds the cp destination fd.
+# Root-caused and fixed upstream (remotecmd-cli@749d273: parallel transfers
+# over 5 MiB never closed the writer) — keep this workaround until fleet
+# daemons run a release with the fix.
 # open after copy, so a freshly copied binary is ETXTBSY. Copy to a staging
 # name and mv on-target — mv is NOT enough — the leaked fd follows the inode. cp on-target creates a fresh inode with no writers.
 set -u

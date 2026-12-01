@@ -96,7 +96,10 @@ redaction. Size: large — a design round before any code.
 
 - src/proxy.src is the shared MFL policy/relay component machina's
   coordination note predicted — offer it when kvm-net TCP lands.
-- remotecmd cp fd leak (ETXTBSY on fresh copies) — report/fix in remotecmd.
+- ~~remotecmd cp fd leak (ETXTBSY on fresh copies)~~ — done 2026-11-30:
+  root-caused to parallel transfers (>5 MiB) never closing the shared
+  writer, fixed and regression-tested in remotecmd-cli@749d273. The
+  multihost.sh staging workaround stays until fleet daemons are updated.
 
 ### Watch items, unchanged
 
