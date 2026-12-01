@@ -134,7 +134,29 @@ cell run --net proxy --egress-only api.anthropic.com \
          --env-set ANTHROPIC_BASE_URL=http://api.anthropic.com -- python3 agent.py
 ```
 
-### Running cell inside docker
+### Supply-chain installs
+
+```
+cell run --net proxy --egress-only registry.npmjs.org \
+         --bind "$PWD:/work:rw" -- sh -c 'cd /work && npm install'
+```
+
+npm serves everything from `registry.npmjs.org` — one host suffices. Two
+gotchas, both measured in spikes/supply-chain:
+
+- **npm runs postinstall scripts as `nobody` when you are root** (and inside
+  cell you are root-in-userns). Scripts that write to their own package dir —
+  native builds — fail silently. Pass `--unsafe-perm` to npm inside the jail.
+- pip is a **two-host** client: metadata on `pypi.org`, tarballs on
+  `files.pythonhosted.org`. With only the first, pip retries five times and
+  fails with a proxy error that never names the real problem:
+
+```
+cell run --net proxy --egress-only pypi.org --egress-only files.pythonhosted.org \
+         --bind "$PWD:/work:rw" -- sh -c 'cd /work && pip install -r requirements.txt'
+```
+
+## Running cell inside docker
 
 cell can execute *inside* a docker container — for orchestrators like CI
 runners or multi-tenant agent services that are themselves containerized —
