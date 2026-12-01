@@ -72,6 +72,68 @@ window. Private, loopback, link-local and carrier-grade-NAT ranges are
 denied by default, which makes the proxy useless as an SSRF bridge into
 host or LAN services.
 
+### Credential brokerage (`--credential`)
+
+The problem: a payload that needs a GitHub token or LLM API key would normally
+carry it *inside* the jail — where scoped egress cannot contain it, because
+the credential is omnipotent on the one host the workflow must allow.
+Brokerage moves the secret out: the payload speaks plain HTTP through the
+proxy, and cell injects the credential **host-side** before upgrading to
+verified TLS upstream. The secret never exists inside the jail — not in its
+environment, not on its loopback, nowhere.
+
+```
+cell run --net proxy --egress-only api.anthropic.com \
+         --credential "api.anthropic.com:x-api-key=env:ANTHROPIC_KEY" \
+         -- python3 agent.py
+```
+
+The grammar is `HOST:HEADER=[PREFIX]env:VAR` (repeatable). The env var is
+read once in the parent at spawn; the value never appears in argv, in the
+jail, or in any audit record — evidence records the host and header *name*
+only, and the harness pins the redaction. A static prefix attaches schemes:
+`Bearer env:TOK`, `Basic env:B64`. If the variable is unset the run fails
+closed with a usage error — it never silently proceeds credential-less.
+
+Properties, all harness- or spike-verified:
+
+- the payload cannot override the credential — a payload-supplied header of
+  the same name is stripped before injection
+- injection is bound to the policy-checked host; CONNECT to a credentialed
+  host is denied outright (opaque tunneling would bypass injection)
+- keep-alive is force-disabled on injected connections: each request gets a
+  fresh, fully-injected connection. This costs a TLS handshake per request —
+  correctness before performance
+- upstream responses are plaintext inside the jail by design (they are the
+  payload's own data) — but response-path credential-equivalents (session
+  cookies) are a documented residual channel
+
+**git recipe** — git smart-HTTP accepts only HTTP Basic, so encode once on
+the host and inject with the `Basic ` prefix:
+
+```
+export GH_B64=$(printf 'x-access-token:%s' "$(gh auth token)" | base64 -w0)
+cell run --net proxy --egress-only github.com \
+         --credential "github.com:Authorization=Basic env:GH_B64" \
+         --bind ~/proj:/work:rw --workdir /work -- sh -c '
+  git config --global url."http://github.com/".insteadOf "https://github.com/"
+  git clone https://github.com/you/repo; cd repo; git push'
+```
+
+The `insteadOf` rewrite makes git speak plain HTTP through the proxy; every
+request is authenticated host-side. Verified end-to-end: clone of a private
+repo, commit, push — with zero credential material inside the jail.
+
+**LLM recipe** — point the SDK's base URL at plain HTTP on the real host;
+the injected `*_proxy` env routes it through the proxy:
+
+```
+ANTHROPIC_BASE_URL=http://api.anthropic.com \
+cell run --net proxy --egress-only api.anthropic.com \
+         --credential "api.anthropic.com:x-api-key=env:ANTHROPIC_KEY" \
+         --env-set ANTHROPIC_BASE_URL=http://api.anthropic.com -- python3 agent.py
+```
+
 ### Running cell inside docker
 
 cell can execute *inside* a docker container — for orchestrators like CI

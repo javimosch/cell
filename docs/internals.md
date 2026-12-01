@@ -78,5 +78,5 @@ three real bugs invisible to single-host testing.
 ## Contributing
 
 Build with machin ≥ 0.149, keep every source file under 500 lines, and any
-isolation-affecting change must keep `tests/threat.sh` green (51 checks) plus survive
+isolation-affecting change must keep `tests/threat.sh` green (57 checks) plus survive
 `tests/mutants.sh`. Feedback goes through `cell feedback` or GitHub issues.

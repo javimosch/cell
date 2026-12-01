@@ -1,6 +1,6 @@
 extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_spawn() i64 fn cell_wait() i64 fn cell_proxy_fd() i32 fn cell_lookup_ipv4(string) i64 fn cell_audit_line(string) i32 fn cell_opt_proxy_port(i64) i32 }
 
-func version() (s) { s = "0.3.0" }
+func version() (s) { s = "0.6.0" }
 
 func jesc(s) (o) {
 	o = ""
@@ -39,6 +39,7 @@ func usage() {
 	eprintln("  --no-seccomp          do not install the syscall blocklist")
 	eprintln("  --egress-allow HOST   proxy: additionally allow this private host/IP (repeatable)")
 	eprintln("  --egress-only HOST    proxy: allow ONLY these hosts (repeatable)")
+	eprintln("  --credential H:H=env:V inject host-side credential for host H header H from env var V (repeatable)")
 	eprintln("  --proxy-port N        proxy listener port inside the jail (default 8118)")
 	eprintln("  --audit PATH          audit log file (default ~/.local/state/cell/audit.jsonl)")
 	eprintln("  --no-audit            do not write an audit record")
@@ -50,7 +51,7 @@ func usage() {
 }
 
 func help_json() {
-	println("{\"version\":\"" + version() + "\",\"output\":\"jsonl-audit\",\"commands\":{\"run\":{\"args\":[\"cmd [args...]\"],\"flags\":[\"--net none|host|proxy\",\"--bind SRC:DST[:ro|rw]\",\"--workdir PATH\",\"--env KEY\",\"--env-set KEY=VALUE\",\"--hostname NAME\",\"--pids N\",\"--mem SIZE\",\"--no-cgroup\",\"--strict-writes\",\"--no-seccomp\",\"--egress-allow HOST\",\"--egress-only HOST\",\"--proxy-port N\",\"--audit PATH\",\"--no-audit\",\"--quiet\"],\"auth\":false},\"audit\":{\"args\":[],\"flags\":[\"--last N\",\"--file PATH\"],\"auth\":false},\"feedback\":{\"args\":[\"message\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context TEXT\"],\"auth\":false},\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}},\"exit_codes\":{\"0\":\"payload exit status (0-127 passthrough)\",\"80\":\"usage error — fix arguments\",\"91\":\"namespace/uid-map failure (userns unavailable?)\",\"92\":\"rootfs assembly failure\",\"93\":\"bind failure\",\"94\":\"pivot_root/seccomp failure\",\"95\":\"exec failure — command not found in jail\",\"110\":\"internal error\"},\"env\":[\"XDG_STATE_HOME\",\"FEEDBACK_RELAY\",\"TMPDIR\"],\"audit_log\":\"one JSON object per line; fields ts,v,pid,argv,cwd,net,binds,env_keys,pids_max,mem_max,seccomp,strict_writes,cgroup,landlock,policy,duration_ms,outcome\",\"see_also\":\"docs/design.md\"}")
+	println("{\"version\":\"" + version() + "\",\"output\":\"jsonl-audit\",\"commands\":{\"run\":{\"args\":[\"cmd [args...]\"],\"flags\":[\"--net none|host|proxy\",\"--bind SRC:DST[:ro|rw]\",\"--workdir PATH\",\"--env KEY\",\"--env-set KEY=VALUE\",\"--hostname NAME\",\"--pids N\",\"--mem SIZE\",\"--no-cgroup\",\"--strict-writes\",\"--no-seccomp\",\"--egress-allow HOST\",\"--egress-only HOST\",\"--credential HOST:HEADER=env:VAR\",\"--proxy-port N\",\"--audit PATH\",\"--no-audit\",\"--quiet\"],\"auth\":false},\"audit\":{\"args\":[],\"flags\":[\"--last N\",\"--file PATH\"],\"auth\":false},\"feedback\":{\"args\":[\"message\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context TEXT\"],\"auth\":false},\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}},\"exit_codes\":{\"0\":\"payload exit status (0-127 passthrough)\",\"80\":\"usage error — fix arguments\",\"91\":\"namespace/uid-map failure (userns unavailable?)\",\"92\":\"rootfs assembly failure\",\"93\":\"bind failure\",\"94\":\"pivot_root/seccomp failure\",\"95\":\"exec failure — command not found in jail\",\"110\":\"internal error\"},\"env\":[\"XDG_STATE_HOME\",\"FEEDBACK_RELAY\",\"TMPDIR\"],\"audit_log\":\"one JSON object per line; fields ts,v,pid,argv,cwd,net,binds,env_keys,pids_max,mem_max,seccomp,strict_writes,cgroup,landlock,policy,duration_ms,outcome\",\"see_also\":\"docs/design.md\"}")
 }
 
 
@@ -266,6 +267,34 @@ func main() {
 		else if a == "--egress-only" && i + 1 < len(argv) {
 			i = i + 1
 			g_egress_only = append(g_egress_only, argv[i])
+		}
+		else if a == "--credential" && i + 1 < len(argv) {
+			i = i + 1
+			// HOST:HEADER=env:VAR — the value is read from the parent env NOW
+			// and never touches argv, the jail env, or the audit log.
+			spec := argv[i]
+			ci1 := index(spec, ":")
+			if ci1 < 0 { fail_usage("--credential needs HOST:HEADER=env:VAR, got '" + spec + "'") }
+			credhost := substr(spec, 0, ci1)
+			credrest := substr(spec, ci1 + 1, len(spec))
+			ci2 := index(credrest, "=")
+			if ci2 < 0 { fail_usage("--credential needs HOST:HEADER=[PREFIX]env:VAR, got '" + spec + "'") }
+			credheader := substr(credrest, 0, ci2)
+			credvspec := substr(credrest, ci2 + 1, len(credrest))
+			// the value spec is [literal prefix]env:VAR — the prefix is how
+			// schemes attach: "Bearer env:TOK" or "Basic env:B64". Only the env
+			// var's content is secret; the prefix is static operator config.
+			ci3 := index(credvspec, "env:")
+			if ci3 < 0 { fail_usage("--credential value must reference env:VAR, got '" + spec + "'") }
+			credprefix := substr(credvspec, 0, ci3)
+			credvar := substr(credvspec, ci3 + 4, len(credvspec))
+			credval := env(credvar)
+			if credval == "" {
+				fail_usage("--credential: env var " + credvar + " is empty or unset on the host — failing closed")
+			}
+			g_cred_hosts = append(g_cred_hosts, credhost)
+			g_cred_headers = append(g_cred_headers, credheader)
+			g_cred_values = append(g_cred_values, credprefix + credval)
 		}
 		else if a == "--proxy-port" && i + 1 < len(argv) {
 			i = i + 1

@@ -387,6 +387,31 @@ fi
 kill $srvpid 2>/dev/null
 rm -f $EAUDIT /tmp/egress-fixture.txt /tmp/pub-test.txt
 
+# 47b. credential injection: fail-closed when the env var is missing
+out=$($CELL run --net proxy --credential example.com:X-Inj=env:CELL_DEFINITELY_MISSING_VAR -- true 2>&1 | tail -1 | grep -c 'failing closed')
+check "inject-fail-closed" "1" "$out"
+
+# 47c. credential injection: CONNECT to a credentialed host is denied outright
+CELL_INJ_TEST=dummy $CELL run --net proxy --credential example.com:X-Inj=env:CELL_INJ_TEST --audit /tmp/inj-harness.jsonl -- curl -s -m 4 -o /dev/null https://example.com/ 2>/dev/null
+out=$(grep -c 'deny-connect-injected' /tmp/inj-harness.jsonl 2>/dev/null)
+check "inject-connect-denied" "1" "$out"
+
+# 47d. credential injection: the secret value appears NOWHERE in evidence
+out=$(grep -c 'dummy' /tmp/inj-harness.jsonl 2>/dev/null || true)
+check "inject-redaction" "0" "$out"
+
+# 47e. credential injection online path: plain-http request to a credentialed
+# host is TLS-upgraded, injected, and evidenced as allow-inject
+if curl -s -m 4 -o /dev/null https://example.com/ 2>/dev/null; then
+out=$(CELL_INJ_TEST2=dummy2 $CELL run --net proxy --credential example.com:X-Inj=env:CELL_INJ_TEST2 --audit /tmp/inj-harness2.jsonl -- curl -s -m 8 -o /dev/null -w "%{http_code}" http://example.com/ 2>/dev/null)
+check "inject-tls-upgrade-works" "200" "$out"
+out=$(grep -c 'allow-inject' /tmp/inj-harness2.jsonl 2>/dev/null)
+check "inject-evidence-action" "1" "$out"
+else
+echo "skip inject-tls-upgrade-* (offline)"
+fi
+rm -f /tmp/inj-harness.jsonl /tmp/inj-harness2.jsonl
+
 # 48. localhost resolves even in files-only nsswitch mode (synthetic /etc/hosts)
 out=$($CELL run -- sh -c 'getent hosts localhost >/dev/null 2>&1 && echo resolved || echo failed' 2>/dev/null)
 check "localhost-resolves" "resolved" "$out"

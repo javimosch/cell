@@ -7,6 +7,25 @@ var g_egress_allow = []string{}
 var g_egress_only = []string{}
 var g_proxy_active = 0
 
+// ---- credential brokerage (v0.6) ----------------------------------------
+// Parallel arrays, populated at spawn time by the parent parsing
+// --credential HOST:HEADER=env:VAR. The VALUE lives only in this memory —
+// never in argv, the jail environment, or any audit record. Injection happens
+// host-side after the payload's plaintext leaves the netns, so nothing inside
+// the jail — including a payload sniffing its own loopback — can recover it.
+var g_cred_hosts = []string{}
+var g_cred_headers = []string{}
+var g_cred_values = []string{}
+
+func cred_lookup(host) (idx) {
+	idx = -1
+	k := 0
+	for k < len(g_cred_hosts) {
+		if g_cred_hosts[k] == host { idx = k }
+		k = k + 1
+	}
+}
+
 func ip_parts(ip) (a, b) {
 	a = int(ip / 16777216)
 	b = int((ip % 16777216) / 65536)
@@ -194,6 +213,24 @@ func proxy_conn_inner(c) {
 		return
 	}
 
+	// credential brokerage: a forward-mode (plain-http) request for a host
+	// with a declared credential is upgraded to verified TLS upstream and the
+	// credential header is injected here, host-side. The payload never sees
+	// the secret. CONNECT to a credentialed host is denied outright — opaque
+	// tunneling would bypass injection, and an uninjected credential does not
+	// exist inside the jail, so nothing legitimate is lost.
+	ci := cred_lookup(host)
+	if method == "CONNECT" && ci >= 0 {
+		write(c, "HTTP/1.1 403 Forbidden\r\nx-cell: host uses credential injection; speak plain http through the proxy\r\n\r\n")
+		egress_audit(host, ipstr, port, "deny-connect-injected", 0, 0, 0, "")
+		close(c)
+		return
+	}
+	if method != "CONNECT" && ci >= 0 {
+		proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci)
+		return
+	}
+
 	up, derr := dial_timeout(ipstr, port, 10000)
 	if up < 0 {
 		write(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
@@ -267,6 +304,146 @@ func proxy_conn_inner(c) {
 	close(c)
 	close(up)
 	egress_audit(host, ipstr, port, action, c2u, u2c, now_ms() - t0, note)
+}
+
+// pump variants for the injection path: one side is a verified TLS handle,
+// the other the plaintext in-jail socket. Terminal-condition handling mirrors
+// pump(); TLS has no half-close, so teardown is full when either side ends.
+func pump_c2u_tls(src, dstls, done) {
+	n := 0
+	more := 1
+	for more == 1 {
+		arena {
+			b, r := sock_read(src)
+			if len(b) > 0 {
+				tls_write_bytes(dstls, b)
+				n = n + len(b)
+			}
+			if r != "" { more = 0 }
+		}
+	}
+	done <- "c2u:" + str(n)
+}
+
+func pump_u2c_tls(srcls, dst, done) {
+	n := 0
+	more := 1
+	for more == 1 {
+		arena {
+			b := tls_read_bytes(srcls)
+			if len(b) > 0 {
+				write_bytes(dst, b)
+				n = n + len(b)
+			}
+			if len(b) == 0 { more = 0 }
+		}
+	}
+	done <- "u2c:" + str(n)
+}
+
+// the credential-injection path. Forward-mode plaintext for a credentialed
+// host: policy was already checked against the resolved ip; here we rebuild
+// the header block (any payload-supplied header of the injected name is
+// stripped — the payload cannot override or duplicate the credential),
+// inject, upgrade to verified TLS on 443, and stream both ways.
+func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci) {
+	up, derr := dial_timeout(ipstr, 443, 10000)
+	if up < 0 {
+		write(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+		egress_audit(host, ipstr, 443, "dial-failed", 0, 0, now_ms() - t0, ",\"reason\":\"" + derr + "\"")
+		close(c)
+		return
+	}
+	tls := tls_client_fd(up, host)
+	if tls == 0 {
+		write(c, "HTTP/1.1 502 Bad Gateway\r\nx-cell: tls-upstream-failed\r\n\r\n")
+		egress_audit(host, ipstr, 443, "tls-failed", 0, 0, now_ms() - t0, "")
+		close(c)
+		close(up)
+		return
+	}
+	socket_timeout(up, 300000)
+
+	// rebuild headers: copy every line except the injected name (the payload
+	// cannot override or duplicate the credential) and any connection-reuse
+	// negotiation. Keep-alive is force-disabled: injection happens once per
+	// connection at connect time, so a pipelined second request would flow
+	// raw and UNAUTHENTICATED — observed as github 401ing git's POST after a
+	// perfectly authenticated GET. Connection: close makes every request a
+	// fresh connection, and every fresh connection is fully injected.
+	hname := g_cred_headers[ci]
+	hlow := to_lower(hname) + ":"
+	out := rewrite
+	lines := split(head, "\r\n")
+	k := 1
+	for k < len(lines) {
+		ln := lines[k]
+		if len(ln) > 0 {
+			ll := to_lower(ln)
+			if !has_prefix(ll, hlow) && !has_prefix(ll, "connection:") && !has_prefix(ll, "proxy-connection:") {
+				out = out + ln + "\r\n"
+			}
+		}
+		k = k + 1
+	}
+	out = out + hname + ": " + g_cred_values[ci] + "\r\nConnection: close\r\n\r\n"
+	tls_write(tls, out)
+	if len(rest) > 0 { tls_write_bytes(tls, rest) }
+
+	done := make(chan string)
+	go pump_c2u_tls(c, tls, done)
+	go pump_u2c_tls(tls, c, done)
+	first := <-done
+	// the request head and any pipelined bytes were written before the pumps
+	// started — count them or the evidence under-reports every request.
+	c2u := len(out) + len(rest)
+	u2c := 0
+	if has_prefix(first, "c2u:") { c2u = c2u + parse_int(substr(first, 4, len(first))) }
+	else { u2c = parse_int(substr(first, 4, len(first))) }
+	// TLS has no half-close: unlike the CONNECT relay there is nothing useful
+	// to propagate upstream when one side ends, and a keep-alive server will
+	// never close on its own — waiting here pins the evidence record past the
+	// process-exit grace and the record is LOST. Once either side ends the
+	// conversation is over (the client closes only after the response body is
+	// complete), so the drain is a short straggler window, not a conversation.
+	waited := 0
+	gotsecond := 0
+	note := ""
+	for waited < 300 && gotsecond == 0 {
+		select {
+		case second := <-done:
+			if has_prefix(second, "c2u:") { c2u = parse_int(substr(second, 4, len(second))) }
+			else { u2c = parse_int(substr(second, 4, len(second))) }
+			gotsecond = 1
+		default:
+			sleep(50)
+			waited = waited + 50
+		}
+	}
+	// teardown ordering matters: tls_close FREES the SSL object while a pump
+	// goroutine may be blocked inside tls_read on it — closing first is a
+	// use-after-free (observed as a segfault at process exit). Instead shut
+	// down the underlying fd: the blocked read errors out, the pump exits and
+	// reports its final byte count, and only then is tls_close safe.
+	if gotsecond == 0 {
+		sock_shutdown(up, "both")
+		waited = 0
+		for waited < 400 && gotsecond == 0 {
+			select {
+			case second := <-done:
+				if has_prefix(second, "c2u:") { c2u = c2u + parse_int(substr(second, 4, len(second))) }
+				else { u2c = parse_int(substr(second, 4, len(second))) }
+				gotsecond = 1
+			default:
+				sleep(50)
+				waited = waited + 50
+			}
+		}
+	}
+	tls_close(tls)
+	close(c)
+	// the evidence record names the header and the host — never the value.
+	egress_audit(host, ipstr, 443, "allow-inject", c2u, u2c, now_ms() - t0, ",\"injected_header\":\"" + jesc(hname) + "\"" + note)
 }
 
 func proxy_loop(lfd) {

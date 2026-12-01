@@ -68,7 +68,7 @@ host network — evidence the harness earns its keep.
 
 Sized honestly. Nothing here blocks cell being useful today.
 
-### v0.6 candidate — credential brokerage (the strategic one)
+### v0.6 — credential brokerage · core done 2026-12-01
 
 CONNECT tunnels TLS end-to-end, so the parent proxy can meter but never
 inject: a payload that needs a GitHub token must carry it inside the jail,
@@ -82,10 +82,16 @@ terminates policy, injects the credential host-side, and upgrades to TLS
 upstream. The jail never sees the secret. This is the evidence-layer wedge
 the sosie go/no-go left standing. Open design questions: header-injection
 grammar per service, mitm-vs-plain upgrade tradeoffs, how evidence records
-redaction. Size: large — a design round before any code. **Scoping done
-2026-12-01**: see docs/credential-brokerage.md — the fork analysis, hard
-requirements, and sized work breakdown are written; what remains is the
-design session itself.
+redaction. Size: large — a design round before any code.
+
+**Shipped 2026-12-01**: `--credential HOST:HEADER=[PREFIX]env:VAR` — host-side
+injection on the cooperative-plaintext path, verified end-to-end against the
+GitHub API and the full git write path (clone+push private repo, zero
+credential material inside the jail). Harness 57/57 with five injection
+checks. See usage.md for recipes and docs/credential-brokerage.md for the
+implementation deviations. Open follow-ups: SSH agent forwarding (did not
+ride along), response-path credential-equivalents (documented residual),
+`--label` tenant attribution still absent.
 
 ### Small, real, unglamorous
 

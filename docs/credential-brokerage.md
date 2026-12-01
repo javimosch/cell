@@ -1,8 +1,23 @@
 # v0.6 design round scoping — credential brokerage
 
-Status: **scoped, not yet designed**. This document is the input to the design
-round, not its output. It exists because three independent spikes measured the
-same hole; the design round exists to close it without breaking what cell is.
+Status: **implemented 2026-12-01** — fork A (cooperative plaintext) as
+recommended here. See usage.md for the shipped grammar and recipes. The
+implementation notes below are updated where reality deviated from the
+scoping; the rest of the document is preserved as the design-round input
+for the record.
+
+Implementation deviations from the scoping, honestly recorded:
+
+- the grammar grew a static prefix: `HOST:HEADER=[PREFIX]env:VAR` — required
+  because git smart-HTTP accepts only HTTP Basic (`Basic env:B64`) while APIs
+  want `Bearer `/`x-api-key` schemes
+- keep-alive had to be force-disabled on injected connections: injection
+  happens once per connection at connect time, and git pipelines — the POST
+  after an authenticated GET flowed raw and unauthenticated. Connection:
+  close makes every request a fresh injected connection
+- TLS teardown needed fd-shutdown-then-collect ordering: tls_close frees the
+  SSL object under a blocked reader (segfault), and a naive drain outlived
+  the process-exit grace, losing evidence records entirely
 
 ## The measured problem
 
