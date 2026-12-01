@@ -1,6 +1,6 @@
 # spike: agentic git workflow under scoped egress
 
-**Status: in progress** — 2025-12-01
+**Status: complete** — 2025-12-01 — see [VERDICT.md](VERDICT.md)
 
 ## The question
 
@@ -28,10 +28,10 @@ the verdict is the artifact.
 
 | # | experiment | verdict |
 |---|---|---|
-| 1 | clone public repo over HTTPS, `--egress-only github.com` | pending |
-| 2 | write path: commit + push with credential inside jail | pending |
-| 3 | git over SSH | pending (expected: fails) |
-| 4 | two concurrent "teams" — cross-isolation | pending |
-| 5 | attempts to escape policy: codeload, IPs, other hosts | pending |
+| 1 | clone public repo over HTTPS, `--egress-only github.com` | **works** — but codeload is a separate host |
+| 2 | write path: commit + push with credential inside jail | **works** — proves the v0.6 credential pain |
+| 3 | git over SSH | **fails by default** — but CONNECT:22 is allowed; ProxyCommand path exists |
+| 4 | two concurrent "teams" — cross-isolation | **confirmed** — workspaces/env blind, evidence attributable |
+| 5 | attempts to escape policy: codeload, IPs, other hosts | **all denied** — and metered in evidence |
 
-Findings in [VERDICT.md](VERDICT.md) when done.
+Full findings in [VERDICT.md](VERDICT.md). Bonus: found and fixed an audit-integrity bug (net mode mislabeling) mid-spike.
