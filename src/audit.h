@@ -154,7 +154,7 @@ static void cell_audit_write(int cg, int landlock, long outcome, long dur_ms) {
 	n += snprintf(buf + n, (size_t)(cap - n),
 		"\"cwd\":\"%s\",\"net\":\"%s\",\"pids_max\":%ld,\"mem_max\":%ld,"
 		"\"seccomp\":%s,\"strict_writes\":%s,",
-		cell_cfg.workdir, cell_cfg.net ? "host" : "none",
+		cell_cfg.workdir, cell_cfg.net == 2 ? "proxy" : cell_cfg.net ? "host" : "none",
 		cell_cfg.pids_max, cell_cfg.mem_max,
 		cell_cfg.seccomp ? "true" : "false",
 		cell_cfg.strict_writes ? "true" : "false");

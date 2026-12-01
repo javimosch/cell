@@ -260,6 +260,20 @@ print('distinct' if lines[-1]['policy']!=lines[-2]['policy'] else 'same')
 check "audit-policy-distinct" "distinct" "$out"
 rm -f /tmp/cell-audit-test.jsonl
 
+# 36b. audit record: net mode is labeled truthfully for all three modes
+rm -f /tmp/cell-audit-test.jsonl
+$CELL run --audit /tmp/cell-audit-test.jsonl -- true 2>/dev/null
+$CELL run --audit /tmp/cell-audit-test.jsonl --net host -- true 2>/dev/null
+$CELL run --audit /tmp/cell-audit-test.jsonl --net proxy -- true 2>/dev/null
+out=$(python3 -c "
+import json
+runs=[json.loads(l) for l in open('/tmp/cell-audit-test.jsonl') if json.loads(l).get('type')=='run']
+nets=[r['net'] for r in runs[-3:]]
+print('truthful' if nets==['none','host','proxy'] else 'lying:'+','.join(nets))
+" 2>/dev/null)
+check "audit-net-truthful" "truthful" "$out"
+rm -f /tmp/cell-audit-test.jsonl
+
 # 37. typed errors: usage errors carry the cli-output-spec error shape on stderr
 out=$($CELL run --bogus-flag 2>&1 | tail -1 | python3 -c "
 import json,sys
