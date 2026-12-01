@@ -276,7 +276,7 @@ func proxy_conn_inner(c) {
 	for waited < 5000 && gotsecond == 0 {
 		select {
 		case second := <-done:
-			if has_prefix(second, "c2u:") { c2u = parse_int(substr(second, 4, len(second))) }
+			if has_prefix(second, "c2u:") { c2u = c2u + parse_int(substr(second, 4, len(second))) }
 			else { u2c = parse_int(substr(second, 4, len(second))) }
 			gotsecond = 1
 		default:
@@ -292,7 +292,7 @@ func proxy_conn_inner(c) {
 		for waited < 500 && gotsecond == 0 {
 			select {
 			case second := <-done:
-				if has_prefix(second, "c2u:") { c2u = parse_int(substr(second, 4, len(second))) }
+				if has_prefix(second, "c2u:") { c2u = c2u + parse_int(substr(second, 4, len(second))) }
 				else { u2c = parse_int(substr(second, 4, len(second))) }
 				gotsecond = 1
 			default:
@@ -412,7 +412,7 @@ func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci) {
 	for waited < 300 && gotsecond == 0 {
 		select {
 		case second := <-done:
-			if has_prefix(second, "c2u:") { c2u = parse_int(substr(second, 4, len(second))) }
+			if has_prefix(second, "c2u:") { c2u = c2u + parse_int(substr(second, 4, len(second))) }
 			else { u2c = parse_int(substr(second, 4, len(second))) }
 			gotsecond = 1
 		default:
