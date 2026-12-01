@@ -224,7 +224,20 @@ one capability boundary mapped. Green on the dev laptop proved nothing.
    it is a host-configuration capability boundary. cell cannot run inside an
    unprivileged LXC unless the host operator enables nesting. Documented, not
    worked around; enabling nesting is a host-operator decision, documented as such.
-5. **Harness host-capability artifacts**: the bare-metal host runs as root with no cgroup
+5. **Docker nesting is possible, unlike LXC — but three independent layers were
+   in the way** (spikes/nest/). Docker's default seccomp blocks userns creation;
+   docker's default AppArmor profile blocks *all* mount operations (the
+   misdiagnosis trap: the failure reads as mount-propagation EPERM, and even
+   util-linux `unshare` fails identically — but propagation was never the
+   problem); and the kernel's locked-mount protection forbids a fresh `/proc`
+   over docker's masked paths. The first two need
+   `--security-opt seccomp=unconfined --security-opt apparmor=unconfined` on the
+   container; the third needed a shim fallback — fresh-proc EPERM now binds the
+   outer (already-masked) `/proc` with a warning. The degradation is real: the
+   jail sees container-wide processes. The flags strip the container's own
+   defenses, which is only acceptable under the reading "docker is packaging,
+   cell is the boundary" — the semi-trusted payload never runs unjailed.
+6. **Harness host-capability artifacts**: the bare-metal host runs as root with no cgroup
    delegation (honest detection warned correctly) and its primary IP is public,
    so "LAN is RFC1918" test premises are wrong there. The harness is now
    capability-aware: cgroup tests skip when delegation is absent, LAN tests

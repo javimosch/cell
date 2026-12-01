@@ -67,6 +67,10 @@ Honest detection, never silent claims:
 
 - **unprivileged LXC containers** without `nesting=1` block user namespaces
   entirely — cell cannot run there at all, and says so at exit code 91
+- **docker containers** can nest cell with `seccomp=unconfined` +
+  `apparmor=unconfined` on the container — but docker's locked `/proc` masks
+  force a degradation: the jail binds the outer proc and sees container-wide
+  process argv. Never silent: it warns on stderr, every time
 - **cgroup delegation** is host-dependent; when unavailable cell warns
   `no resource limits enforced` rather than pretending
 - **pre-6.6 kernels** are supported (the remount locked-flags quirk is

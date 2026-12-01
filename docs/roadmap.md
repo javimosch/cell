@@ -72,7 +72,11 @@ Sized honestly. Nothing here blocks cell being useful today.
 
 CONNECT tunnels TLS end-to-end, so the parent proxy can meter but never
 inject: a payload that needs a GitHub token must carry it inside the jail,
-which defeats the isolation point. The direction already sketched in
+which defeats the isolation point. The agentic-git spike measured this
+(spikes/agentic-git/VERDICT.md): the failure is not exfiltration — scoped
+egress handles that — it is that the token is omnipotent on the one host
+the workflow must allow; a throwaway-repo token read every other repo of
+the owner from inside the jail without leaving the egress policy. The direction already sketched in
 design.md: payload talks plain HTTP to a loopback endpoint, the parent
 terminates policy, injects the credential host-side, and upgrades to TLS
 upstream. The jail never sees the secret. This is the evidence-layer wedge
@@ -86,6 +90,25 @@ redaction. Size: large — a design round before any code.
   closes after half-close; acceptable, documented.
 - musl static blocked by machin's openssl header dependency — upstream
   machin issue, not ours.
+- audit record should carry `proc: fresh|bound` (docker-nested degradation
+  is a stderr warning only — evidence honesty gap, spikes/nest).
+- `--label` for tenant attribution in audit records (spike evidence:
+  multi-team attribution currently means parsing bind paths).
+- port-aware egress policy is an open design question: `--egress-only
+  github.com` currently permits CONNECT to any port on the host — ssh
+  through the proxy is mechanically possible, verified. Feature or hole
+  depends on intent; decide, document.
+- docs gap: real GitHub workflows need codeload.github.com (and often
+  api.github.com) alongside github.com in egress-only — minute-one adopter
+  trip, belongs in usage.md examples.
+
+### Use-case spikes (2026-12-01, ongoing)
+
+- spikes/agentic-git — done: read path + multi-team isolation work today;
+  credential pain measured. See VERDICT.md.
+- spikes/nest — done: cell runs inside docker with two security-opt flags
+  + the shim proc fallback. See VERDICT.md.
+- spike-orchestrator (remotefs simulation) — next.
 
 ### Conditional — only if distribution warrants
 
@@ -99,7 +122,8 @@ redaction. Size: large — a design round before any code.
 - ~~remotecmd cp fd leak (ETXTBSY on fresh copies)~~ — done 2026-11-30:
   root-caused to parallel transfers (>5 MiB) never closing the shared
   writer, fixed and regression-tested in remotecmd-cli@749d273. The
-  multihost.sh staging workaround stays until fleet daemons are updated.
+  multihost.sh staging workaround stays as belt-and-braces; fleet daemons
+  were updated to v2.9.0 on 2026-12-01 (all reachable Linux targets).
 
 ### Watch items, unchanged
 

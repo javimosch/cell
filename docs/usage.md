@@ -72,6 +72,27 @@ window. Private, loopback, link-local and carrier-grade-NAT ranges are
 denied by default, which makes the proxy useless as an SSRF bridge into
 host or LAN services.
 
+### Running cell inside docker
+
+cell can execute *inside* a docker container — for orchestrators like CI
+runners or multi-tenant agent services that are themselves containerized —
+with two container flags:
+
+```
+docker run --security-opt seccomp=unconfined \
+           --security-opt apparmor=unconfined ...
+```
+
+Both strip the container's own syscall/mount filtering, so this is sound only
+when docker is the packaging layer and cell is the security boundary — the
+semi-trusted workload must never run unjailed in such a container. One honest
+degradation: docker masks `/proc` with locked over-mounts, so the jail cannot
+mount a fresh proc tied to its own pid namespace; cell falls back to binding
+the outer (still masked) `/proc` and warns. The payload then sees
+container-wide process argv — not environ — which matters when concurrent
+jails share the container. Rootless docker, gVisor and kubernetes restricted
+profiles are unverified territory. Full analysis: `spikes/nest/VERDICT.md`.
+
 ### Evidence
 
 | flag | default | meaning |
