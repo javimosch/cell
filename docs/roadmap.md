@@ -82,7 +82,10 @@ terminates policy, injects the credential host-side, and upgrades to TLS
 upstream. The jail never sees the secret. This is the evidence-layer wedge
 the sosie go/no-go left standing. Open design questions: header-injection
 grammar per service, mitm-vs-plain upgrade tradeoffs, how evidence records
-redaction. Size: large — a design round before any code.
+redaction. Size: large — a design round before any code. **Scoping done
+2026-12-01**: see docs/credential-brokerage.md — the fork analysis, hard
+requirements, and sized work breakdown are written; what remains is the
+design session itself.
 
 ### Small, real, unglamorous
 
