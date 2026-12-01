@@ -30,6 +30,7 @@ static int cell_write_map(pid_t pid, const char *file, int inner, int outer) {
 static int cell_enforced;      /* cgroup bitmask, captured at spawn for the audit */
 static int cell_mapfail;       /* uid/gid map outcome, captured at spawn for the wait */
 static int cell_proxy_listener = -1; /* parent-held copy of the in-netns listener */
+static int cell_rinject_fds[8]; /* parent-held reverse-injection listeners */
 
 /* Create the jail and start the payload. Returns 0 once the clone dance is
    done — the payload may still fail during rootfs assembly, which cell_wait
@@ -116,6 +117,8 @@ static long cell_spawn(void) {
 
 	if (cell_cfg.net == 2) {
 		cell_proxy_listener = cell_recv_fd(cell_fdpipe[0]);
+		for (int ri = 0; ri < cell_cfg.rinject_count; ri++)
+			cell_rinject_fds[ri] = cell_recv_fd(cell_fdpipe[0]);
 		close(cell_fdpipe[0]);
 		if (cell_proxy_listener < 0 && !cell_cfg.quiet)
 			fprintf(stderr, "cell: warning: no proxy listener from the jail — egress dead\n");
@@ -126,6 +129,12 @@ static long cell_spawn(void) {
 /* The in-netns proxy listener, or -1. machin accepts on it directly: accept()
    does not care which process holds the fd, only the netns the socket lives in. */
 static int cell_proxy_fd(void) { return cell_proxy_listener; }
+static int cell_rinject_fd(int idx) { return (idx >= 0 && idx < 8) ? cell_rinject_fds[idx] : -1; }
+static int cell_add_rinject(int port) {
+	if (cell_cfg.rinject_count >= 8) return -1;
+	cell_cfg.rinject_ports[cell_cfg.rinject_count++] = port;
+	return 0;
+}
 
 /* Reap the payload, write the audit record, return the outcome: exit status
    (0..255), 128+sig for a signaled payload, or -(stage) for a setup failure. */

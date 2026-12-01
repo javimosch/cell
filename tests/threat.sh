@@ -412,6 +412,29 @@ echo "skip inject-tls-upgrade-* (offline)"
 fi
 rm -f /tmp/inj-harness.jsonl /tmp/inj-harness2.jsonl
 
+# 47f. reverse-injection: origin-form requests to the loopback listener are
+# injected, TLS-upgraded, evidenced with via:reverse
+if curl -s -m 4 -o /dev/null https://example.com/ 2>/dev/null; then
+out=$(CELL_RINJ_TEST=dummy3 $CELL run --net proxy --reverse-inject "9100=example.com:X-Inj=env:CELL_RINJ_TEST" --audit /tmp/rinj-harness.jsonl -- curl -s -m 8 --noproxy "*" -o /dev/null -w "%{http_code}" http://127.0.0.1:9100/ 2>/dev/null)
+check "rinject-tls-upgrade-works" "200" "$out"
+out=$(grep -c 'allow-inject' /tmp/rinj-harness.jsonl 2>/dev/null)
+check "rinject-evidence-action" "1" "$out"
+out=$(grep -c '"via":"reverse"' /tmp/rinj-harness.jsonl 2>/dev/null)
+check "rinject-evidence-via" "1" "$out"
+out=$(grep -c 'dummy3' /tmp/rinj-harness.jsonl 2>/dev/null || true)
+check "rinject-redaction" "0" "$out"
+# reverse upstream not in egress-only is denied: injection never widens egress
+out=$(CELL_RINJ_TEST=dummy3 $CELL run --net proxy --egress-only other.example --reverse-inject "9100=example.com:X-Inj=env:CELL_RINJ_TEST" --audit /tmp/rinj-harness2.jsonl -- curl -s -m 8 --noproxy "*" -o /dev/null -w "%{http_code}" http://127.0.0.1:9100/ 2>/dev/null)
+check "rinject-egress-consistency" "403" "$out"
+else
+echo "skip rinject-* (offline)"
+fi
+rm -f /tmp/rinj-harness.jsonl /tmp/rinj-harness2.jsonl
+
+# 47g. reverse-injection: fail-closed when the env var is missing
+out=$($CELL run --net proxy --reverse-inject "9100=example.com:X-Inj=env:CELL_MISSING_RINJ_VAR" -- true 2>&1 | tail -1 | grep -c 'failing closed')
+check "rinject-fail-closed" "1" "$out"
+
 # 48. localhost resolves even in files-only nsswitch mode (synthetic /etc/hosts)
 out=$($CELL run -- sh -c 'getent hosts localhost >/dev/null 2>&1 && echo resolved || echo failed' 2>/dev/null)
 check "localhost-resolves" "resolved" "$out"

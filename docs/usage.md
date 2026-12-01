@@ -134,7 +134,30 @@ cell run --net proxy --egress-only api.anthropic.com \
          --env-set ANTHROPIC_BASE_URL=http://api.anthropic.com -- python3 agent.py
 ```
 
-### Supply-chain installs
+### Reverse-injection: agents that demand https
+
+Some clients validate base URLs — https required for remote hosts, plain
+http allowed only for loopback (fx does this explicitly; the Ollama-shaped
+exception). Forward-mode injection cannot serve them: they refuse to speak
+plain http to a remote host. The reverse-injection listener is the answer —
+the client points at loopback, which its own rules permit:
+
+```
+cell run --net proxy --egress-only openrouter.ai \
+         --reverse-inject "9000=openrouter.ai:Authorization=Bearer env:ORKEY" \
+         -- fx ask "..."
+```
+
+with the client configured for `base_url: http://127.0.0.1:9000/api/v1` and
+no auth of its own. The listener accepts origin-form requests, rewrites the
+Host header to the upstream, injects the credential host-side, and upgrades
+to verified TLS. Repeatable (one port per upstream). Evidence carries
+`"via":"reverse"` so operators can tell which path a credential traveled.
+Injection never widens egress: the upstream must still satisfy --egress-only
+when that policy is in use. Verified end-to-end with fx completing real
+agentic tasks.
+
+## Supply-chain installs
 
 ```
 cell run --net proxy --egress-only registry.npmjs.org \

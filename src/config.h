@@ -28,6 +28,8 @@ struct cell_bind {
 static struct {
 	int net;      /* 0 = isolated netns, 1 = share host net, 2 = isolated + parent CONNECT proxy */
 	int proxy_port; /* loopback port the in-netns listener binds in proxy mode */
+	int rinject_ports[8]; /* reverse-injection listener ports, loopback in-netns */
+	int rinject_count;
 	int seccomp;  /* 1 = install the blocklist (default) */
 	int quiet;    /* 1 = no stderr diagnostics from the shim */
 	int cgroup;   /* 1 = best-effort cgroup v2 limits (default) */

@@ -199,6 +199,25 @@ static int cell_child(void *unused) {
 		if (cell_send_fd(cell_fdpipe[1], lfd) != 0)
 			cell_die(CELL_STAGE_ROOTFS, errno, "proxy fd pass");
 		close(lfd); /* the parent's copy keeps the socket object alive */
+		/* reverse-injection listeners: same transport, one fd per configured
+		   port, sent in order — the parent knows the count from its own argv. */
+		for (int ri = 0; ri < cell_cfg.rinject_count; ri++) {
+			int rfd = socket(AF_INET, SOCK_STREAM, 0);
+			if (rfd < 0) cell_die(CELL_STAGE_ROOTFS, errno, "rinject socket");
+			setsockopt(rfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+			struct sockaddr_in ra;
+			memset(&ra, 0, sizeof ra);
+			ra.sin_family = AF_INET;
+			ra.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+			ra.sin_port = htons((unsigned short)cell_cfg.rinject_ports[ri]);
+			if (bind(rfd, (struct sockaddr *)&ra, sizeof ra) != 0)
+				cell_die(CELL_STAGE_ROOTFS, errno, "rinject bind");
+			if (listen(rfd, 64) != 0)
+				cell_die(CELL_STAGE_ROOTFS, errno, "rinject listen");
+			if (cell_send_fd(cell_fdpipe[1], rfd) != 0)
+				cell_die(CELL_STAGE_ROOTFS, errno, "rinject fd pass");
+			close(rfd);
+		}
 		close(cell_fdpipe[1]);
 	}
 

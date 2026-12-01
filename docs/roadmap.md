@@ -135,7 +135,9 @@ ride along), response-path credential-equivalents (documented residual),
 
 ### v0.7 candidates — from spike evidence
 
-- **loopback reverse-injection listener** (beads cell-6gr, P2): https-
+- **loopback reverse-injection listener** — DONE 2026-12-01 (v0.7): fx
+  acceptance test passed, harness-pinned. Remaining candidates:
+- (beads cell-6gr closed) historical: https-
   validating clients (fx and most serious agent harnesses) refuse plain-http
   base URLs for remote hosts but DO allow http://localhost. A dedicated
   loopback listener accepting origin-form requests, injecting, and dialing

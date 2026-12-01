@@ -1,7 +1,22 @@
 # v0.7 design round scoping — loopback reverse-injection listener
 
-Status: **scoped 2026-12-01** — beads cell-6gr, P2. Not yet implemented.
-This document is written to be argued with.
+Status: **implemented 2026-12-01** — grammar candidate 1 as recommended.
+Acceptance test passed: fx completes real agentic tasks (file edit tool use)
+through the listener with zero credentials in the jail. Harness 63/63 with
+six reverse-injection pins. Deviations from the scoping, honestly recorded:
+
+- egress-only interaction decided: injection never widens egress — a reverse
+  upstream absent from --egress-only is denied with 403 and deny-only
+  evidence. Consistency won over convenience; operator error is loud.
+- absolute-form requests arriving at the reverse listener are tolerated by
+  normalizing to origin form — some clients speak proxy style everywhere
+- the first implementation lost evidence records: the reverse handler
+  bypassed the active-connection tracking the exit-grace loop waits on.
+  Fixed with a tracked wrapper, same failure family as the v0.6 drain race
+- one surprise in the positive direction: the DNS problem (cell-4dx) did NOT
+  block fx through the listener — a loopback base_url needs no resolution,
+  and fx's connectivity probe apparently follows the configured endpoint.
+  4dx stays open for clients that resolve directly for other reasons.
 
 ## The measured problem
 

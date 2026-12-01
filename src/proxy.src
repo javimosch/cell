@@ -227,7 +227,7 @@ func proxy_conn_inner(c) {
 		return
 	}
 	if method != "CONNECT" && ci >= 0 {
-		proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci)
+		proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci, "", "")
 		return
 	}
 
@@ -346,7 +346,7 @@ func pump_u2c_tls(srcls, dst, done) {
 // the header block (any payload-supplied header of the injected name is
 // stripped — the payload cannot override or duplicate the credential),
 // inject, upgrade to verified TLS on 443, and stream both ways.
-func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci) {
+func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci, hosthdr, vianote) {
 	up, derr := dial_timeout(ipstr, 443, 10000)
 	if up < 0 {
 		write(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
@@ -380,12 +380,19 @@ func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci) {
 		ln := lines[k]
 		if len(ln) > 0 {
 			ll := to_lower(ln)
-			if !has_prefix(ll, hlow) && !has_prefix(ll, "connection:") && !has_prefix(ll, "proxy-connection:") {
+			// reverse-injection: the payload addressed loopback, so its Host
+			// header is meaningless upstream — CDNs route on Host. Drop it;
+			// the upstream host is appended below. Forward mode leaves the
+			// payload's Host untouched (it already names the upstream).
+			ishost := 0
+			if hosthdr != "" && has_prefix(ll, "host:") { ishost = 1 }
+			if ishost == 0 && !has_prefix(ll, hlow) && !has_prefix(ll, "connection:") && !has_prefix(ll, "proxy-connection:") {
 				out = out + ln + "\r\n"
 			}
 		}
 		k = k + 1
 	}
+	if hosthdr != "" { out = out + "Host: " + hosthdr + "\r\n" }
 	out = out + hname + ": " + g_cred_values[ci] + "\r\nConnection: close\r\n\r\n"
 	tls_write(tls, out)
 	if len(rest) > 0 { tls_write_bytes(tls, rest) }
@@ -443,7 +450,88 @@ func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci) {
 	tls_close(tls)
 	close(c)
 	// the evidence record names the header and the host — never the value.
-	egress_audit(host, ipstr, 443, "allow-inject", c2u, u2c, now_ms() - t0, ",\"injected_header\":\"" + jesc(hname) + "\"" + note)
+	egress_audit(host, ipstr, 443, "allow-inject", c2u, u2c, now_ms() - t0, ",\"injected_header\":\"" + jesc(hname) + "\"" + vianote + note)
+}
+
+// ---- reverse-injection listeners (v0.7) -----------------------------------
+// Each configured port is a loopback listener inside the jail netns bound to
+// one upstream+credential. Clients that validate base urls — https required
+// except loopback, the Ollama-shaped exception — point at 127.0.0.1:PORT and
+// speak plain origin-form http; the listener injects host-side and upgrades
+// to verified TLS. The credential never exists in the jail: same guarantee
+// as forward-mode injection, second cooperation style.
+
+var g_rinj_credidx = []int{}
+var g_rinj_ports = []int{}
+
+func proxy_conn_reverse_tracked(c, ci, t0) {
+	g_proxy_active = g_proxy_active + 1
+	proxy_conn_reverse(c, ci, t0)
+	g_proxy_active = g_proxy_active - 1
+}
+
+func proxy_conn_reverse(c, ci, t0) {
+	socket_timeout(c, 300000)
+	host := g_cred_hosts[ci]
+	hdr := bytes("")
+	needle := bytes("\r\n\r\n")
+	pos := 0 - 1
+	for pos < 0 && len(hdr) < 8192 {
+		chunk := read_bytes(c)
+		if len(chunk) == 0 { close(c)  return }
+		hdr = bytes_concat(hdr, chunk)
+		pos = bytes_index(hdr, needle, 0)
+	}
+	if pos < 0 { close(c)  return }
+	head := bytes_str(bytes_sub(hdr, 0, pos))
+	rest := bytes_sub(hdr, pos + 4, len(hdr))
+	lines := split(head, "\r\n")
+	parts := split(lines[0], " ")
+	if len(parts) < 3 {
+		write(c, "HTTP/1.1 400 Bad Request\r\nx-cell: origin-form only\r\n\r\n")
+		close(c)
+		return
+	}
+	method := parts[0]
+	path := parts[1]
+	// absolute-form arriving here is tolerated by normalizing to origin form —
+	// some clients speak proxy style even to a reverse endpoint.
+	if has_prefix(path, "http://") {
+		rest_uri := substr(path, 7, len(path))
+		slash := index(rest_uri, "/")
+		if slash >= 0 { path = substr(rest_uri, slash, len(rest_uri)) } else { path = "/" }
+	}
+	rewrite := method + " " + path + " " + parts[2] + "\r\n"
+
+	ip := ip_parse(host)
+	if ip < 0 { ip = cell_lookup_ipv4(host) }
+	if ip < 0 {
+		write(c, "HTTP/1.1 502 Bad Gateway\r\nx-cell: upstream unresolvable\r\n\r\n")
+		egress_audit(host, "", 443, "deny-unresolvable", 0, 0, now_ms() - t0, ",\"via\":\"reverse\"")
+		close(c)
+		return
+	}
+	ipstr := ip_str(ip)
+	// the reverse upstream is operator-configured, but consistency wins over
+	// convenience: injection never widens egress. If --egress-only is in use,
+	// the upstream must be in it — a mismatch is operator error, denied loudly.
+	if len(g_egress_only) > 0 {
+		if host_listed(host, ipstr, g_egress_only) != 1 {
+			write(c, "HTTP/1.1 403 Forbidden\r\nx-cell: reverse upstream not in egress-only\r\n\r\n")
+			egress_audit(host, ipstr, 443, "deny-only", 0, 0, now_ms() - t0, ",\"via\":\"reverse\"")
+			close(c)
+			return
+		}
+	}
+	proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci, host, ",\"via\":\"reverse\"")
+}
+
+func proxy_loop_reverse(lfd, ci) {
+	for {
+		c := accept(lfd)
+		if c < 0 { return }
+		go proxy_conn_reverse_tracked(c, ci, now_ms())
+	}
 }
 
 func proxy_loop(lfd) {
