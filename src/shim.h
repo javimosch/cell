@@ -327,9 +327,19 @@ static int cell_child(void *unused) {
 		cell_bind(b->src, dst, b->rw);
 	}
 
-	/* /proc reflects the new pid namespace, and only it. */
-	if (mount("proc", CELL_INNER("/proc"), "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0)
-		cell_die(CELL_STAGE_ROOTFS, errno, "/proc");
+	/* /proc reflects the new pid namespace, and only it. Nested containers
+	   (docker masks /proc with locked over-mounts) forbid a fresh proc mount;
+	   there the fallback is a recursive bind of the outer /proc, which keeps
+	   the container's masks but leaks container-wide process visibility —
+	   degraded, reported, never silent. */
+	if (mount("proc", CELL_INNER("/proc"), "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
+		if (errno == EPERM &&
+		    mount("/proc", CELL_INNER("/proc"), NULL, MS_BIND | MS_REC, NULL) == 0) {
+			fprintf(stderr, "cell: warning: fresh /proc denied (nested container?) — bound outer /proc, process visibility is container-wide\n");
+		} else {
+			cell_die(CELL_STAGE_ROOTFS, errno, "/proc");
+		}
+	}
 	/* Writable scratch space, noexec + nodev. */
 	if (mount("tmpfs", CELL_INNER("/tmp"), "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=64m") != 0)
 		cell_die(CELL_STAGE_ROOTFS, errno, "/tmp");
