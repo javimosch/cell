@@ -111,13 +111,41 @@ ride along), response-path credential-equivalents (documented residual),
   api.github.com) alongside github.com in egress-only — minute-one adopter
   trip, belongs in usage.md examples.
 
-### Use-case spikes (2026-12-01, ongoing)
+### Use-case spikes (2026-12-01, series complete)
 
-- spikes/agentic-git — done: read path + multi-team isolation work today;
-  credential pain measured. See VERDICT.md.
-- spikes/nest — done: cell runs inside docker with two security-opt flags
-  + the shim proc fallback. See VERDICT.md.
-- spike-orchestrator (remotefs simulation) — next.
+- spikes/agentic-git — read path + multi-team isolation work today;
+  credential pain measured. VERDICT.md.
+- spikes/nest — cell runs inside docker with two security-opt flags
+  + the shim proc fallback. VERDICT.md.
+- spikes/orchestrator — remotefs production shape: orchestrator in docker,
+  per-org jobs in nested cells, adversarial job fully contained. VERDICT.md.
+- spikes/llm-streaming — SSE through credential injection is incremental;
+  python-openai accepts http base urls. Fixed bytes_c2u evidence bug.
+  VERDICT.md.
+- spikes/supply-chain — npm/pip installs verified; adversarial postinstall
+  contained on every vector; pip two-host + npm unsafe-perm documented.
+  VERDICT.md.
+- spikes/real-harness — fx installer works (TAR_OPTIONS gotcha); the fx
+  agent itself is blocked by https-validation, proxy-bypassing connectivity
+  preflight, and no-DNS. Produced the v0.7 headline features below.
+  VERDICT.md.
+- spikes/am-pr-flow — the full autonomous PR loop in one jail: clone
+  private, LLM edit, push, PR — zero credentials inside, server-verified.
+  VERDICT.md.
+
+### v0.7 candidates — from spike evidence
+
+- **loopback reverse-injection listener** (beads cell-6gr, P2): https-
+  validating clients (fx and most serious agent harnesses) refuse plain-http
+  base URLs for remote hosts but DO allow http://localhost. A dedicated
+  loopback listener accepting origin-form requests, injecting, and dialing
+  the configured upstream unlocks them — no MITM. The highest-value item
+  in this backlog.
+- **DNS story for proxy mode** (beads cell-4dx, P2): direct-resolution
+  clients die misleadingly (no resolv.conf, no outbound route by design).
+  Either a proxy-mediated DNS shim or loud documentation.
+- plain-HTTP forward without injection fails as confusing port-80 404
+  (beads cell-k6v, P2) — typed denial or loud docs.
 
 ### Conditional — only if distribution warrants
 

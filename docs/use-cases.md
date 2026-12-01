@@ -55,7 +55,12 @@ cell run --bind ~/proj:/work:rw --workdir /work --net proxy --egress-only regist
 The package can reach exactly one host. It cannot read your SSH keys (they
 do not exist in its world), cannot exfiltrate to an arbitrary endpoint
 (egress is mediated and denied by policy), and every connection it makes is
-evidence with byte counts in the audit log.
+evidence with byte counts in the audit log. Verified adversarially in
+`spikes/supply-chain`: a purpose-built malicious postinstall hit the wall on
+every escape vector. Two measured gotchas: pip needs both `pypi.org` and
+`files.pythonhosted.org` as separate `--egress-only` entries, and npm
+postinstalls run as `nobody` under root-in-userns unless you pass
+`--unsafe-perm`.
 
 ## "It needs the GitHub API. Only the GitHub API."
 
@@ -74,8 +79,11 @@ connected where and how many bytes flowed.
 
 One honest limit: CONNECT tunnels TLS end-to-end, so cell meters but cannot
 inspect inside TLS. A payload that smuggles data inside its allowed
-connection is a real threat — mitigation, not magic. The credential-brokerage
-design on the roadmap exists precisely because of this.
+connection is a real threat — mitigation, not magic. For credentials there
+is a better answer than `--env`, shipped in v0.6: `--credential` injects the
+secret host-side and it never exists inside the jail at all —
+verified end-to-end with a clone+push of a private repo and LLM API
+streaming in spikes (see `spikes/am-pr-flow`, `spikes/llm-streaming`).
 
 ## "The build only needs the repo — why can it see everything?"
 
@@ -100,6 +108,28 @@ cd /tmp/review && cell run --bind /tmp/review:/r:ro --workdir /r -- python3 -m p
 Read-only mount of the source, no network, no secrets. Its tests can be as
 hostile as they want; the interesting question becomes what they *try* to
 do, which the audit log answers.
+
+## "The agent opens its own PRs. What exactly can it touch?"
+
+The autonomous end-state: clone a private repo, ask an LLM for a change,
+push a branch, open a PR — with zero credentials inside the execution:
+
+```
+cell run --net proxy --egress-only github.com --egress-only api.github.com --egress-only openrouter.ai \
+         --credential "github.com:Authorization=Basic env:GH_B64" \
+         --credential "api.github.com:Authorization=Bearer env:GH_TOKEN" \
+         --credential "openrouter.ai:Authorization=Bearer env:ORKEY" \
+         --bind /work:/work:rw -- ./agent-loop.sh
+```
+
+The payload speaks plain HTTP to the loopback proxy; the parent injects each
+credential host-side and upgrades to verified TLS. The keys never exist in
+the jail — not in env, not on disk, nowhere a process sniffing itself can
+reach. Multiple credential types coexist on one run. Verified end-to-end in
+`spikes/am-pr-flow`: a real LLM-generated change pushed as a real PR on a
+private repo, server-checked, with `keys-in-jail: 0` throughout. One honest
+cost: keep-alive is force-disabled on injected connections, so chatty
+clients pay fresh TLS handshakes — correctness before speed.
 
 ## For the person who owns the risk register
 
