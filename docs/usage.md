@@ -134,7 +134,18 @@ cell run --net proxy --egress-only api.anthropic.com \
          --env-set ANTHROPIC_BASE_URL=http://api.anthropic.com -- python3 agent.py
 ```
 
-### Reverse-injection: agents that demand https
+### Plain-HTTP forward is denied by default
+
+Forward-mode plain HTTP to a **public** port-80 host with no credential
+entry is denied with typed evidence (`deny-plaintext-forward`). Modern
+hosts answer port 80 with redirects or CDN-edge 404s indistinguishable
+from a wrong URL — exactly what an operator who misspelled a `--credential`
+host debugs for hours. Exemptions: credentialed hosts (injection upgrades),
+private ranges (intranet http is legitimate), non-80 ports (explicit =
+deliberate). The deliberate escape for genuinely plain-http public hosts:
+`curl --proxytunnel` forces CONNECT, which tunnels port 80 fine.
+
+## Reverse-injection: agents that demand https
 
 Some clients validate base URLs — https required for remote hosts, plain
 http allowed only for loopback (fx does this explicitly; the Ollama-shaped

@@ -213,6 +213,23 @@ func proxy_conn_inner(c) {
 		return
 	}
 
+	// plaintext forward trap: forward-mode plain HTTP to a PUBLIC address on
+	// port 80 with no credential entry is denied with a typed error. Modern
+	// hosts answer port 80 with redirects or CDN edge 404s — indistinguishable
+	// from a wrong URL, and exactly what an operator who misspelled a
+	// --credential host debugs for hours (spike-llm-streaming finding 2).
+	// Private-range targets pass (intranet http is legitimate), non-80 ports
+	// pass (explicit port = deliberate), credentialed hosts pass (injection
+	// upgrades them). The deliberate escape for genuinely plain-http public
+	// hosts: CONNECT host:80 tunnels fine.
+	ci0 := cred_lookup(host)
+	if method != "CONNECT" && port == 80 && ci0 < 0 && ip_private(ip) != 1 {
+		write(c, "HTTP/1.1 403 Forbidden\r\nx-cell: plaintext forward to public port 80 denied — declare a credential for injection-upgrade, or CONNECT if plain http is truly intended\r\n\r\n")
+		egress_audit(host, ipstr, port, "deny-plaintext-forward", 0, 0, now_ms() - t0, "")
+		close(c)
+		return
+	}
+
 	// credential brokerage: a forward-mode (plain-http) request for a host
 	// with a declared credential is upgraded to verified TLS upstream and the
 	// credential header is injected here, host-side. The payload never sees

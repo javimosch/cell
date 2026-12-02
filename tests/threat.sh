@@ -435,6 +435,22 @@ rm -f /tmp/rinj-harness.jsonl /tmp/rinj-harness2.jsonl
 out=$($CELL run --net proxy --reverse-inject "9100=example.com:X-Inj=env:CELL_MISSING_RINJ_VAR" -- true 2>&1 | tail -1 | grep -c 'failing closed')
 check "rinject-fail-closed" "1" "$out"
 
+# 47h. plaintext forward trap: forward-mode plain http to a public port-80
+# host without a credential is denied with typed evidence
+if curl -s -m 4 -o /dev/null https://example.com/ 2>/dev/null; then
+out=$($CELL run --net proxy --audit /tmp/ptf-harness.jsonl -- curl -s -m 8 -o /dev/null -w "%{http_code}" http://example.com/ 2>/dev/null)
+check "plaintext-forward-denied" "403" "$out"
+out=$(grep -c 'deny-plaintext-forward' /tmp/ptf-harness.jsonl 2>/dev/null)
+check "plaintext-forward-evidence" "1" "$out"
+out=$($CELL run --net proxy -- curl -s -m 8 -p -o /dev/null -w "%{http_code}" http://example.com/ 2>/dev/null)
+check "plaintext-connect-escape" "200" "$out"
+out=$(CELL_INJ_TEST3=x $CELL run --net proxy --credential example.com:X-Inj=env:CELL_INJ_TEST3 -- curl -s -m 8 -o /dev/null -w "%{http_code}" http://example.com/ 2>/dev/null)
+check "plaintext-credentialed-unaffected" "200" "$out"
+else
+echo "skip plaintext-forward-* (offline)"
+fi
+rm -f /tmp/ptf-harness.jsonl
+
 # 48. localhost resolves even in files-only nsswitch mode (synthetic /etc/hosts)
 out=$($CELL run -- sh -c 'getent hosts localhost >/dev/null 2>&1 && echo resolved || echo failed' 2>/dev/null)
 check "localhost-resolves" "resolved" "$out"
