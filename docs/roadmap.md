@@ -166,6 +166,56 @@ Everything below shipped; the release is breaking (migration in the notes):
   bare host now web-ports-80/443 only — CONNECT github.com:22 under a bare
   entry is denied. Update policies that relied on any-port bare entries.
 
+### v0.9 — DONE 2026-12-03
+
+- **--ssh-agent** (cell-ka2): host agent socket bind-mounted into the jail,
+  git-over-ssh composes with port-precise egress (ssh.github.com:443),
+  signing-oracle caveat documented as a first-class citizen.
+- **cell doctor** (cell-vvt slice): JSON diagnostic for why a host cannot
+  jail — actual unshare probe plus hint layer, concrete fix field. The musl
+  half of cell-vvt stays upstream-blocked.
+
+## v1.0 — the finish line: distribution is the feature
+
+Planned 2026-12-03. The core promise is done and verified; what separates
+cell from "complete" is that its best features are inaccessible and its
+evidence promise is half-cashed. Four items, each small, then the cut:
+
+1. **--profile** — named flag bundles in ~/.config/cell/profiles/. Real
+   brokerage usage is a four-flag incantation nobody types twice; profiles
+   make the best feature accessible. Pure flag expansion — boring-compatible.
+2. **tamper-evident audit** — the vision says tamper-evident; what shipped
+   is plain JSONL. Hash-chained records + `cell audit --verify`. Small
+   implementation, cashes the promise, big story per line of code.
+3. **harness kit** — the adoption lever that matters. Agents don't choose
+   their sandbox; harnesses do. A claude-code pre-tool-use hook wrapping
+   Bash execution in `cell run` with sane defaults, plus docs. Packaging,
+   not kernel work.
+4. **cell update** — cli-update-spec self-update. Deferred when static did
+   not exist; it has since v0.5. Completes the cli-specs family.
+
+Plus the cut itself: line-count audit against the north star's
+read-in-an-afternoon claim (prune or consciously amend), the release, and
+the demo artifact — 90 seconds of the agentic-PR loop with zero keys in
+the jail. After v1.0 the marginal value moves from this repo to harness
+integrations and showing up in agent-horror-story threads with receipts.
+
+### Refused directions, consciously
+
+Recorded so they do not get re-litigated every session:
+
+- **inter-cell networking / orchestration primitives** — the Docker trap
+  wearing a trench coat. The day cell grows veth pairs it is a runtime,
+  and runtimes cannot stay boring-to-audit.
+- **dynamic policy negotiation / approval prompts** — machinery violating
+  the north star's first two tests. Payload needs more? Operator restates
+  the policy. No negotiation protocol.
+- **macOS/Windows ports** — Linux is where agents run. Chasing desktops
+  doubles the audit surface for zero moat.
+- **brokerage deepening** (response-path redaction, generalized request
+  signing) — real but power-user-squared. Deferred until profiles land
+  and someone actually asks.
+
 ### Conditional — only if distribution warrants
 
 - cli-update-spec self-update, release binaries, install.sh. Distribution
