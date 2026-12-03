@@ -149,6 +149,23 @@ ride along), response-path credential-equivalents (documented residual),
 - plain-HTTP forward without injection fails as confusing port-80 404
   (beads cell-k6v, P2) — typed denial or loud docs.
 
+### v0.8 — DONE 2026-12-03
+
+Everything below shipped; the release is breaking (migration in the notes):
+
+- **deny-plaintext-forward** (cell-k6v): forward-mode plain HTTP to public
+  port 80 without a credential is a typed denial with remediation header.
+- **policy-aligned DNS shim** (cell-4dx): resolv.conf exists in proxy mode,
+  loopback:53 answered parent-side, egress-only-restricted resolution.
+- **--status-file** (cell-ipy): synchronous machine-readable outcome contract
+  — payload exit codes no longer collide with cell-reserved 80/91-95/110
+  for wrappers that read the file.
+- **proc fresh|bound audit field** (cell-xho): docker-nesting proc fallback
+  is evidence, not just a stderr warning.
+- **port-aware egress** (cell-eou, BREAKING): host:port exact, host:* any,
+  bare host now web-ports-80/443 only — CONNECT github.com:22 under a bare
+  entry is denied. Update policies that relied on any-port bare entries.
+
 ### Conditional — only if distribution warrants
 
 - cli-update-spec self-update, release binaries, install.sh. Distribution
