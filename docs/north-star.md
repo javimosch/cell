@@ -25,8 +25,11 @@ A north star is only useful if it can be checked. Ours, in order of priority:
    what ran, with which policy, what it cost, how it ended — produced by the
    runtime itself, not reconstructed afterward.
 5. **Boring to audit**: the entire implementation stays small enough to read
-   in an afternoon (today under 1,000 lines including tests and docs build
-   glue). Features that need more mechanism than they are worth are refused.
+   in an afternoon. As of v1.0 the core is ~3,300 lines of implementation —
+   past the original under-1,000 aspiration, still a one-afternoon read. The
+   constraint that matters is not the number but the test: one person can hold
+   the whole mechanism in their head. Features that need more mechanism than
+   they are worth are still refused, and the growth is audited at every release.. Features that need more mechanism than they are worth are refused.
 
 ## What we optimize against
 
