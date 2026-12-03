@@ -1,0 +1,349 @@
+// cell docs skin — the intrane paper design language over just-the-docs.
+// light scheme base; everything important is overridden explicitly here.
+
+// ---------- tokens ----------
+:root {
+  --paper: #f8f7f3;
+  --paper-2: #efede6;
+  --card: #fffffc;
+  --ink: #15151a;
+  --ink-2: #43434d;
+  --muted: #7a7a85;
+  --line: rgba(21, 21, 26, .13);
+  --line-2: rgba(21, 21, 26, .24);
+  --teal: #0d9488;
+  --teal-2: #0a6e65;
+  --blue: #0078bf;
+  --blue-2: #005b92;
+  --yellow: #ffe800;
+  --display: 'Bricolage Grotesque', system-ui, sans-serif;
+  --sans: 'Figtree', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+}
+
+// ---------- base ----------
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16.5px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+// paper grain over everything, like the landing
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 999;
+  opacity: .05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+::selection { background: rgba(13, 148, 136, .25); }
+
+// ---------- sidebar ----------
+.side-bar {
+  background: var(--paper-2);
+  border-right: 1.5px solid var(--ink);
+}
+
+.site-header {
+  border-bottom: 1.5px solid var(--ink);
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+}
+
+.site-title {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 24px;
+  letter-spacing: -.01em;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  text-decoration: none;
+}
+
+.site-title::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--teal);
+  box-shadow: 4px 3px 0 var(--blue);
+}
+
+.site-title:hover { color: var(--ink); }
+
+// nav links
+.nav-list .nav-list-item .nav-list-link {
+  color: var(--ink-2);
+  font-weight: 500;
+  border-radius: 8px;
+  margin: 0 10px;
+  padding: 7px 12px;
+  transition: background .2s ease, color .2s ease;
+}
+
+.nav-list .nav-list-item .nav-list-link:hover {
+  background: rgba(21, 21, 26, .06);
+  background-image: none;
+  color: var(--ink);
+}
+
+.nav-list .nav-list-item .nav-list-link.active {
+  background: var(--yellow);
+  background-image: none;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  font-weight: 700;
+  margin: 0 9px;
+}
+
+// section expanders / child links inherit tone
+.nav-list .nav-list-item .nav-list-expander {
+  color: var(--ink-2);
+}
+
+.nav-list-expander:hover,
+.nav-list-expander svg { color: var(--ink); }
+
+// sidebar footer
+.site-footer {
+  color: var(--muted);
+  font-size: 12.5px;
+  border-top: 1px solid var(--line);
+}
+
+.site-footer a { color: var(--ink-2); }
+
+// ---------- top bar (search + aux) ----------
+.side-bar+.main .main-header {
+  background: rgba(248, 247, 243, .92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1.5px solid var(--ink);
+  min-height: 72px;
+}
+
+.search-input {
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  color: var(--ink);
+  box-shadow: 3px 3px 0 rgba(21, 21, 26, .12);
+}
+
+.search-input:focus {
+  outline: none;
+  box-shadow: 3px 3px 0 var(--teal);
+}
+
+.search-input::placeholder { color: var(--muted); }
+
+.search-results {
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 6px 6px 0 rgba(21, 21, 26, .15);
+}
+
+.search-result:hover,
+.search-result.active { background: var(--paper-2); }
+
+// github aux link — the pill like the landing nav
+.aux-nav .site-button {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--ink-2);
+  border: 1px solid var(--line-2);
+  background: var(--card);
+  border-radius: 999px;
+  padding: 6px 13px;
+  text-decoration: none;
+}
+
+.aux-nav .site-button:hover {
+  background: var(--yellow);
+  background-image: none;
+  color: var(--ink);
+}
+
+// ---------- content ----------
+.main-content-wrap { background: transparent; }
+
+.main-content {
+  font-family: var(--sans);
+  color: var(--ink-2);
+  max-width: 60rem;
+}
+
+.main-content h1,
+.main-content h2,
+.main-content h3,
+.main-content h4,
+.main-content h5,
+.main-content h6 {
+  font-family: var(--display);
+  color: var(--ink);
+  letter-spacing: -.015em;
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.main-content h1 {
+  font-size: 2.15em;
+  letter-spacing: -.02em;
+}
+
+.main-content h2 {
+  font-size: 1.55em;
+  margin-top: 2.2em;
+  padding-bottom: .3em;
+  border-bottom: 1px solid var(--line);
+}
+
+.main-content h3 { font-size: 1.2em; margin-top: 1.8em; }
+
+.main-content p,
+.main-content li { color: var(--ink-2); }
+
+.main-content a { color: var(--blue); text-underline-offset: 3px; }
+.main-content a:hover { color: var(--blue-2); }
+
+.main-content strong { color: var(--ink); }
+
+// inline code — paper chip like the landing
+.main-content code {
+  font-family: var(--mono);
+  font-size: .88em;
+  background: var(--paper-2);
+  color: var(--ink);
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: none;
+}
+
+// ---------- code blocks: the signature dark terminal ----------
+div.highlighter-rouge,
+div.highlight {
+  background: var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 14px 34px -20px rgba(21, 21, 26, .55);
+  margin: 1.2em 0;
+}
+
+.main-content pre,
+div.highlight pre {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.7;
+  color: #ecebe4;
+  padding: 16px 18px;
+  border: none;
+  background: transparent;
+  border-radius: 12px;
+}
+
+div.highlight code {
+  background: transparent;
+  color: #ecebe4;
+  font-size: inherit;
+  padding: 0;
+}
+
+// rouge token colors tuned for the dark terminal
+.highlight .c, .highlight .cm, .highlight .c1, .highlight .cs { color: #8e8d98; font-style: normal; } // comments
+.highlight .s, .highlight .s1, .highlight .s2, .highlight .sb, .highlight .se { color: #ffe800; }      // strings
+.highlight .k, .highlight .kd, .highlight .kr { color: #5eead4; }                                      // keywords
+.highlight .nb, .highlight .nx, .highlight .nf { color: #7fd6ff; }                                     // builtins / names
+.highlight .mi, .highlight .mf, .highlight .m, .highlight .no { color: #f5b66d; }                      // numbers
+.highlight .nt, .highlight .na { color: #5eead4; }                                                     // tags/attrs
+.highlight .o, .highlight .ow, .highlight .p { color: #a9a7b8; }                                       // operators
+.highlight .gp, .highlight .nv, .highlight .vi { color: #5eead4; }                                     // prompts/vars
+.highlight .err, .highlight .gr { color: #ff8fa3; background: transparent; }
+
+// ---------- tables: bordered card ----------
+.table-wrapper {
+  border: 1.5px solid var(--ink);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: none;
+  background: var(--card);
+}
+
+.main-content table {
+  border: none;
+  background: var(--card);
+}
+
+.main-content th {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+  background: var(--paper-2);
+  border-bottom: 1.5px solid var(--ink);
+  padding: 12px 16px;
+  min-width: 0;
+}
+
+.main-content td {
+  border-bottom: 1px solid var(--line);
+  border-left: none;
+  border-right: none;
+  padding: 11px 16px;
+  color: var(--ink-2);
+  background: transparent;
+}
+
+.main-content tr:last-child td { border-bottom: none; }
+
+.main-content td:first-child,
+.main-content th:first-child { border-left: none; }
+
+// ---------- blockquotes / notes ----------
+.main-content blockquote {
+  border-left: 3px solid var(--teal);
+  background: rgba(13, 148, 136, .06);
+  padding: 10px 16px;
+  border-radius: 0 10px 10px 0;
+  margin-left: 0;
+}
+
+.main-content hr { border-color: var(--line-2); margin: 2.5em 0; }
+
+// ---------- misc jtd bits ----------
+.anchor-heading svg { fill: var(--muted); }
+
+label.text-font-mono,
+.main-content .label,
+.main-content .label-blue:not(g) {
+  font-family: var(--mono);
+}
+
+// footer note inside sidebar
+.site-footer .text-small { color: var(--muted); }
+
+// breadcrumb if present
+.breadcrumb-nav-list-link { color: var(--ink-2); }
+
+// mobile: keep the hard edges consistent
+@media (max-width: 50rem) {
+  .site-nav {
+    background: var(--paper);
+    border-right: 1.5px solid var(--ink);
+  }
+  .site-header { background: var(--paper-2); }
+  .side-bar+.main .main-header { border-bottom: 1.5px solid var(--ink); }
+}
