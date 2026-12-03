@@ -65,6 +65,17 @@ localhost entries exists in every mode.
 | `--egress-allow HOST` | exception for a private/loopback address that policy would otherwise deny. Repeatable. |
 | `--egress-only HOST` | restrict egress to the named hosts, everything else denied. Repeatable. |
 
+**no_proxy is declaration-based**: the jail env carries
+`no_proxy=localhost,127.0.0.1` so payload-local services and the
+reverse-injection listeners connect directly. But declaring loopback in
+`--egress-only`/`--egress-allow`/`--credential` means "route loopback through
+the proxy" — the host's loopback is only reachable that way — so the bypass
+is dropped for that run. Without this, curl silently bypassed the proxy and
+hit the empty jail loopback (connection refused, zero evidence). Edge case:
+combining loopback-in-egress with `--reverse-inject` drops the bypass the
+reverse listener relies on — cell warns at startup; such clients need an
+explicit `--noproxy` override.
+
 **Port-aware entries** (since 0.8): every HOST above is `host`, `host:port`,
 or `host:*`. A bare host means **web ports only (80/443)** — before 0.8 it
 meant any port, which let `CONNECT github.com:22` (ssh-over-CONNECT) through

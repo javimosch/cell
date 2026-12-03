@@ -664,6 +664,38 @@ check "cred-no-silent-443-in-evidence" "0" "$out"
 kill $PLPID 2>/dev/null
 rm -f "$ew"
 
+# 56. declaration-based no_proxy (cell-dkg): loopback declared in egress or
+# credentials drops the no_proxy bypass so requests transit the proxy with
+# evidence; undeclared loopback keeps the bypass (reverse listeners,
+# payload-local services)
+out=$($CELL run --net proxy -- sh -c 'echo "[$no_proxy]"' 2>/dev/null)
+check "noproxy-default-loopback" "[localhost,127.0.0.1]" "$out"
+out=$($CELL run --net proxy --egress-only github.com -- sh -c 'echo "[$no_proxy]"' 2>/dev/null)
+check "noproxy-kept-for-remote-only" "[localhost,127.0.0.1]" "$out"
+out=$($CELL run --net proxy --egress-only '127.0.0.1:*' -- sh -c 'echo "[$no_proxy]"' 2>/dev/null)
+check "noproxy-dropped-when-loopback-declared" "[]" "$out"
+out=$(K=pinsec $CELL run --net proxy --egress-only github.com --credential "127.0.0.1:X-K=env:K" -- sh -c 'echo "[$no_proxy]"' 2>/dev/null)
+check "noproxy-dropped-when-loopback-credentialed" "[]" "$out"
+# positive end-to-end: plain client reaches the host loopback service with no
+# --noproxy workaround, evidenced
+python3 -c "
+import http.server, threading
+srv = http.server.HTTPServer(('127.0.0.1', 8183), http.server.SimpleHTTPRequestHandler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+import time; time.sleep(30)
+" >/dev/null 2>&1 &
+NPPID=$!
+sleep 1
+npf=/tmp/cell-noproxy-$$
+rm -f "$npf"
+out=$($CELL run --net proxy --egress-only '127.0.0.1:8183' --audit "$npf" -- sh -c '
+curl -s -m 8 -o /dev/null -w "%{http_code}" -x http://127.0.0.1:8118 http://127.0.0.1:8183/ 2>/dev/null' 2>/dev/null)
+check "loopback-service-reached-no-workaround" "200" "$out"
+out=$(grep -c '"port":8183,"action":"allow"' "$npf" 2>/dev/null)
+check "loopback-service-evidenced" "1" "$out"
+kill $NPPID 2>/dev/null
+rm -f "$npf"
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

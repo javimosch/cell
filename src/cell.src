@@ -379,8 +379,41 @@ func main() {
 		cell_add_env("HTTPS_PROXY=http://127.0.0.1:" + pp)
 		cell_add_env("http_proxy=http://127.0.0.1:" + pp)
 		cell_add_env("https_proxy=http://127.0.0.1:" + pp)
-		cell_add_env("no_proxy=localhost,127.0.0.1")
-		cell_add_env("NO_PROXY=localhost,127.0.0.1")
+		// no_proxy defaults to bypassing loopback (payload-local services and
+		// the reverse-injection listeners live on the JAIL's loopback — direct
+		// is correct for them). But a host declared in egress policy or
+		// credentials means "route it through the proxy" — the host's loopback
+		// is only reachable that way. Declaration-based drop: without it a
+		// credentialed/allowed loopback service is silently bypassed — curl
+		// hits the empty jail loopback, connection refused, zero evidence
+		// (cell-dkg).
+		np := "localhost,127.0.0.1"
+		drop_lo := 0
+		for _, eh := range g_egress_only {
+			h := eh
+			ci := index(h, ":")
+			if ci >= 0 { h = substr(h, 0, ci) }
+			if h == "127.0.0.1" || h == "localhost" { drop_lo = 1 }
+		}
+		for _, eh := range g_egress_allow {
+			h := eh
+			ci := index(h, ":")
+			if ci >= 0 { h = substr(h, 0, ci) }
+			if h == "127.0.0.1" || h == "localhost" { drop_lo = 1 }
+		}
+		for _, ch := range g_cred_hosts {
+			if ch == "127.0.0.1" || ch == "localhost" { drop_lo = 1 }
+		}
+		if drop_lo == 1 {
+			np = ""
+			if len(g_rinj_ports) > 0 {
+				eprintln("cell: warning: loopback declared in egress policy — no_proxy bypass dropped; reverse-injection clients must unset no_proxy or use --noproxy explicitly")
+			}
+		}
+		if np != "" {
+			cell_add_env("no_proxy=" + np)
+			cell_add_env("NO_PROXY=" + np)
+		}
 	}
 	else if netmode != "" && netmode != "none" { fail_usage("--net must be none, host or proxy, got '" + netmode + "'") }
 
