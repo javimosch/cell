@@ -338,6 +338,14 @@ label.text-font-mono,
 // breadcrumb if present
 .breadcrumb-nav-list-link { color: var(--ink-2); }
 
+// hamburger + nav toggle icons in ink, not theme purple
+.site-button,
+.btn-reset { color: var(--ink); }
+.site-button svg, .btn-reset svg { fill: var(--ink); }
+
+// toc / back-to-top link tint
+#back-to-top { color: var(--ink-2); }
+
 // mobile: keep the hard edges consistent
 @media (max-width: 50rem) {
   .site-nav {
