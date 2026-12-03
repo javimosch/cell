@@ -260,6 +260,7 @@ static int cell_child(void *unused) {
 	cell_mkdir(CELL_INNER("/tmp"), 01777);
 	chmod(CELL_INNER("/tmp"), 01777);
 	cell_mkdir(CELL_INNER("/etc"), 0755);
+	cell_mkdir(CELL_INNER("/run"), 0755);
 	cell_mkdir(CELL_INNER("/usr"), 0755);
 	cell_mkdir(CELL_INNER("/work"), 0755);
 	cell_mkdir(CELL_INNER("/home"), 0755);

@@ -696,6 +696,26 @@ check "loopback-service-evidenced" "1" "$out"
 kill $NPPID 2>/dev/null
 rm -f "$npf"
 
+# 57. --ssh-agent forwarding (cell-ka2): socket at the fixed path, env set,
+# fail-closed when SSH_AUTH_SOCK absent, no key material inside
+if [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then
+out=$($CELL run --ssh-agent -- sh -c 'echo "[$SSH_AUTH_SOCK]"; test -S /run/ssh-agent.sock && echo sock-present' 2>/dev/null | tr '\n' ' ')
+check "sshagent-env-and-socket" "[/run/ssh-agent.sock] sock-present " "$out"
+out=$($CELL run --ssh-agent -- sh -c 'ssh-add -l 2>/dev/null | grep -c SHA256' 2>/dev/null)
+if ssh-add -l >/dev/null 2>&1; then
+check "sshagent-signing-oracle-works" "1" "$([ "$out" -ge 1 ] && echo 1 || echo 0)"
+else
+echo "skip sshagent-signing-oracle-works (host agent empty)"
+fi
+else
+echo "skip sshagent-env-and-socket (no host agent)"
+echo "skip sshagent-signing-oracle-works (no host agent)"
+fi
+out=$(env -u SSH_AUTH_SOCK $CELL run --ssh-agent -- echo hi 2>&1 | grep -c 'SSH_AUTH_SOCK is not set')
+check "sshagent-fails-closed" "1" "$out"
+out=$($CELL run --ssh-agent -- sh -c 'ls /root/.ssh/id_rsa /home/*/.ssh/id_rsa 2>&1 | head -1' 2>/dev/null | grep -ci 'no such')
+check "sshagent-no-key-material" "1" "$out"
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
