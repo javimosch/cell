@@ -183,10 +183,15 @@ static long cell_wait(void) {
 	   landlock state for the audit record); anything starting with a digit
 	   is a cell_die failure message. EOF means exec succeeded. */
 	int landlock_state = 0;
+	int proc_state = 1;
 	ssize_t pos = 0;
 	if (en > 0 && (errbuf[0] == 'N' || errbuf[0] == 'A' || errbuf[0] == 'U')) {
 		landlock_state = errbuf[0] == 'A' ? 1 : errbuf[0] == 'U' ? 2 : 0;
 		pos = 1;
+		if (en > 1 && (errbuf[1] == 'F' || errbuf[1] == 'B')) {
+			proc_state = errbuf[1] == 'B' ? 2 : 1;
+			pos = 2;
+		}
 	}
 
 	long outcome;
@@ -243,7 +248,7 @@ static long cell_wait(void) {
 		}
 	}
 
-	cell_audit_write(cell_enforced, landlock_state, outcome, dur_ms);
+	cell_audit_write(cell_enforced, landlock_state, proc_state, outcome, dur_ms);
 
 	if (outcome < 0) return outcome;
 	if (outcome >= 256) return 128 + (outcome - 256);

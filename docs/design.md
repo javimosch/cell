@@ -133,10 +133,12 @@ trust domain), append-only (one `open(O_APPEND)` + one `write()`).
 
 The landlock status needed a channel from child to parent for the record, and
 fd hygiene (close_range of everything above fd 3) rules out a new pipe. The
-errpipe — already pinned at fd 3 — carries a single-letter pre-exec status byte
-instead: cell_die failure messages start with a digit, the status byte is a
-letter, and because cell_die is fatal a late failure simply appends behind the
-byte. One pipe, both protocols.
+errpipe — already pinned at fd 3 — carries a two-letter pre-exec status
+instead: byte one is the landlock state (N/A/U), byte two the proc state
+(F fresh / B bound-outer fallback) — the record must say when nesting turned
+process visibility container-wide. cell_die failure messages start with a
+digit, the status bytes are letters, and because cell_die is fatal a late
+failure simply appends behind them. One pipe, both protocols.
 
 The policy hash is FNV-1a over a canonical serialization of the config. It is
 a fingerprint for answering "did these two runs execute under the same

@@ -549,6 +549,29 @@ out=$(ls "$sf".celltmp* 2>/dev/null | wc -l)
 check "statusfile-no-tmp-litter" "0" "$out"
 rm -f "$sf"
 
+# 52. proc evidence honesty (cell-xho): fresh pid-ns proc on a normal host,
+# bound-outer fallback inside docker must both be what the audit record says
+pf=/tmp/cell-procaudit-$$
+rm -f "$pf"
+$CELL run --audit "$pf" -- echo hi >/dev/null 2>&1
+out=$(grep -c '"proc":"fresh"' "$pf" 2>/dev/null)
+check "proc-fresh-evidenced" "1" "$out"
+rm -f "$pf"
+# the bound path needs docker + a static binary (alpine is musl)
+STATICBIN="${CELL_STATIC:-/tmp/cell-static}"
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && [ -x "$STATICBIN" ]; then
+mkdir -p /tmp/cell-dnest-$$
+cp "$STATICBIN" /tmp/cell-dnest-$$/cell
+rm -f /tmp/cell-dnest-$$/pa.jsonl
+timeout 120 docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  -v /tmp/cell-dnest-$$:/dt alpine:3.19 /dt/cell run --audit /dt/pa.jsonl -- echo hi >/dev/null 2>&1
+out=$(grep -c '"proc":"bound"' /tmp/cell-dnest-$$/pa.jsonl 2>/dev/null)
+check "proc-bound-evidenced-in-docker" "1" "$out"
+rm -rf /tmp/cell-dnest-$$
+else
+echo "skip proc-bound-evidenced-in-docker (needs docker + static binary at CELL_STATIC)"
+fi
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

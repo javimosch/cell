@@ -375,10 +375,12 @@ static int cell_child(void *unused) {
 	   there the fallback is a recursive bind of the outer /proc, which keeps
 	   the container's masks but leaks container-wide process visibility —
 	   degraded, reported, never silent. */
+	int proc_state = 1; /* 1 fresh pid-ns proc, 2 bound outer proc (nested fallback) */
 	if (mount("proc", CELL_INNER("/proc"), "proc", MS_NOSUID | MS_NOEXEC | MS_NODEV, NULL) != 0) {
 		if (errno == EPERM &&
 		    mount("/proc", CELL_INNER("/proc"), NULL, MS_BIND | MS_REC, NULL) == 0) {
 			fprintf(stderr, "cell: warning: fresh /proc denied (nested container?) — bound outer /proc, process visibility is container-wide\n");
+			proc_state = 2;
 		} else {
 			cell_die(CELL_STAGE_ROOTFS, errno, "/proc");
 		}
@@ -450,8 +452,10 @@ static int cell_child(void *unused) {
 	   a digit, so the parent can tell them apart — and because cell_die is
 	   fatal, a failure after this byte simply appends its message behind it. */
 	{
-		char sb = landlock_state == 1 ? 'A' : landlock_state == 2 ? 'U' : 'N';
-		if (write(cell_errpipe[1], &sb, 1) < 0) { /* evidence lost, run continues */ }
+		char sb[2];
+		sb[0] = landlock_state == 1 ? 'A' : landlock_state == 2 ? 'U' : 'N';
+		sb[1] = proc_state == 2 ? 'B' : 'F';
+		if (write(cell_errpipe[1], sb, 2) < 0) { /* evidence lost, run continues */ }
 	}
 	/* cell_errpipe[1] is O_CLOEXEC: reaching exec means success, and the
 	   parent's read sees EOF. Any earlier failure reports through it. */

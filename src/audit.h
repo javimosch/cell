@@ -120,10 +120,11 @@ static long cell_jstr(char *out, long cap, long n, const char *key, const char *
 /* Write the audit record for one finished (or failed) launch.
  *   cg:       CELL_CG_* enforcement bitmask
  *   landlock: 0 off, 1 applied, 2 requested but unavailable
+ *   proc:     1 fresh pid-ns proc, 2 bound outer proc (nested fallback)
  *   outcome:  exit status, or 256+sig for signaled, or -(stage) for setup fail
  *   dur_ms:   monotonic run duration
  */
-static void cell_audit_write(int cg, int landlock, long outcome, long dur_ms) {
+static void cell_audit_write(int cg, int landlock, int proc_state, long outcome, long dur_ms) {
 	if (cell_cfg.audit_path[0] == 0) return;
 
 	static char buf[16384];
@@ -200,7 +201,8 @@ static void cell_audit_write(int cg, int landlock, long outcome, long dur_ms) {
 		cgs = ((cg & want) == want) ? "enforced" : "partial";
 	}
 	const char *lls = landlock == 1 ? "applied" : landlock == 2 ? "unavailable" : "off";
-	n += snprintf(buf + n, (size_t)(cap - n), "\"cgroup\":\"%s\",\"landlock\":\"%s\",", cgs, lls);
+	n += snprintf(buf + n, (size_t)(cap - n), "\"cgroup\":\"%s\",\"landlock\":\"%s\",\"proc\":\"%s\",",
+		cgs, lls, proc_state == 2 ? "bound" : "fresh");
 
 	char ph[24];
 	snprintf(ph, sizeof ph, "%016llx", cell_policy_hash());
