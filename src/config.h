@@ -40,6 +40,7 @@ static struct {
 	char workdir[CELL_PATH];
 	char rootdir[CELL_PATH]; /* staging dir, created pre-clone */
 	char audit_path[CELL_PATH]; /* "" = no audit record */
+	char statusfile_path[CELL_PATH]; /* "" = no synchronous status file */
 	struct cell_bind binds[CELL_MAX_BINDS];
 	int nbinds;
 	char envs[CELL_MAX_ENVS][4096]; /* KEY=VALUE, putenv-owned */
@@ -73,6 +74,9 @@ static void cell_opt_workdir(const char *s) {
 }
 static void cell_opt_audit(const char *s) {
 	snprintf(cell_cfg.audit_path, sizeof cell_cfg.audit_path, "%s", s);
+}
+static void cell_opt_statusfile(const char *s) {
+	snprintf(cell_cfg.statusfile_path, sizeof cell_cfg.statusfile_path, "%s", s);
 }
 static void cell_opt_proxy_port(long n) { cell_cfg.proxy_port = (int)n; }
 

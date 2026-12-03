@@ -241,6 +241,39 @@ profiles are unverified territory. Full analysis: `spikes/nest/VERDICT.md`.
 | 93 | bind mount failed (does the source exist?) |
 | 94 | security-layer setup failed |
 | 95 | exec of the payload failed |
+| 80 | usage error (bad arguments) |
+| 110 | internal error |
+
+**Collision warning:** payload exit statuses pass through the same 0-127
+namespace as the cell-reserved codes above — a payload exiting 93 is
+indistinguishable from a jail bind failure if all you read is `$?`. Wrappers
+that branch on exit codes MUST use `--status-file`:
+
+```
+cell run --status-file /tmp/st.json -- cmd args...
+```
+
+One JSON object, written atomically (tmp+rename) by the host parent before
+cell exits:
+
+```json
+{"v":1,"outcome":"exit","exit_code":93,"duration_ms":4}
+```
+
+`outcome` is one of:
+
+| outcome | meaning | extra fields |
+|---|---|---|
+| `exit` | payload completed normally — `exit_code` is the payload's own status, even 80/91-95/110 | `exit_code` |
+| `signaled` | payload died on a signal | `signal`, `exit_code` (128+sig, shell convention) |
+| `setup_failure` | the jail itself failed before exec | `stage` (1-5) |
+| `internal` | unexpected reap state | — |
+
+File absent + exit 80 means a usage error (arguments failed to parse before
+any spawn). One kernel-semantics note: a payload running as pid 1 of its
+namespace cannot be killed by signals sent from *inside* the jail — including
+itself (`kill -KILL $$` is a no-op). Kernel-generated faults (segfaults) and
+signals from the host parent do land.
 
 Errors are typed JSON on stderr with suggestions, per the cli-output-spec:
 

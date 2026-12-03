@@ -208,6 +208,41 @@ static long cell_wait(void) {
 		outcome = -100;
 	}
 
+	/* Synchronous status contract (--status-file): the one machine-readable
+	   channel that distinguishes payload outcomes from cell failures, since
+	   both share the process exit-code namespace. Written atomically
+	   (tmp+rename) so a polling consumer never reads a partial record. */
+	if (cell_cfg.statusfile_path[0]) {
+		char tmp[CELL_PATH + 32];
+		snprintf(tmp, sizeof tmp, "%s.celltmp%ld",
+			cell_cfg.statusfile_path, (long)getpid());
+		int sfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (sfd >= 0) {
+			char sbuf[256];
+			int sn;
+			if (outcome < 0 && outcome != -100)
+				sn = snprintf(sbuf, sizeof sbuf,
+					"{\"v\":1,\"outcome\":\"setup_failure\",\"stage\":%ld,\"duration_ms\":%ld}\n",
+					-outcome, dur_ms);
+			else if (outcome == -100)
+				sn = snprintf(sbuf, sizeof sbuf,
+					"{\"v\":1,\"outcome\":\"internal\",\"duration_ms\":%ld}\n",
+					dur_ms);
+			else if (outcome >= 256)
+				sn = snprintf(sbuf, sizeof sbuf,
+					"{\"v\":1,\"outcome\":\"signaled\",\"signal\":%ld,\"exit_code\":%ld,\"duration_ms\":%ld}\n",
+					outcome - 256, 128 + (outcome - 256), dur_ms);
+			else
+				sn = snprintf(sbuf, sizeof sbuf,
+					"{\"v\":1,\"outcome\":\"exit\",\"exit_code\":%ld,\"duration_ms\":%ld}\n",
+					outcome, dur_ms);
+			if (write(sfd, sbuf, (size_t)sn) == sn)
+				rename(tmp, cell_cfg.statusfile_path);
+			close(sfd);
+			unlink(tmp);
+		}
+	}
+
 	cell_audit_write(cell_enforced, landlock_state, outcome, dur_ms);
 
 	if (outcome < 0) return outcome;

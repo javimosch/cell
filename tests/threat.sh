@@ -461,10 +461,15 @@ check "dns-shim-resolv-conf" "nameserver 127.0.0.1" "$out"
 out=$($CELL run -- cat /etc/resolv.conf 2>&1 | grep -v "^cell: warning" | head -1)
 check "dns-shim-none-mode-absent" "cat: /etc/resolv.conf: No such file or directory" "$out"
 if getent hosts github.com >/dev/null 2>&1; then
-out=$($CELL run --net proxy --egress-only github.com -- python3 -c "import socket; print(socket.gethostbyname("github.com"))" 2>/dev/null | grep -c '^[0-9]')
+out=$($CELL run --net proxy --egress-only github.com -- python3 -c "import socket; print(socket.gethostbyname('github.com'))" 2>/dev/null | grep -c '^[0-9]')
 check "dns-shim-listed-resolves" "1" "$out"
-out=$($CELL run --net proxy --egress-only github.com -- python3 -c "import socket; socket.gethostbyname("unlisted.example"); print("RESOLVED")" 2>/dev/null | grep -c RESOLVED)
-check "dns-shim-unlisted-denied" "0" "$out"
+out=$($CELL run --net proxy --egress-only github.com -- python3 -c "import socket
+try:
+    socket.gethostbyname('unlisted.example')
+    print('RESOLVED')
+except OSError:
+    print('DENIED')" 2>/dev/null)
+check "dns-shim-unlisted-denied" "DENIED" "$out"
 else
 echo "skip dns-shim-resolve-* (offline)"
 fi
@@ -484,6 +489,65 @@ check "dns-host-mode-resolves" "resolved" "$out"
 else
 echo "skip dns-host-mode-resolves (host cannot resolve)"
 fi
+
+# 51. --status-file: the synchronous outcome contract (cell-ipy).
+# Payload exit statuses share the 0-127 namespace with cell-reserved codes
+# 80/91-95/110; the file is the disambiguating channel a wrapper must read.
+sf=/tmp/cell-statusfile-$$
+rm -f "$sf"
+$CELL run --status-file "$sf" -- sh -c 'exit 93' 2>/dev/null
+out=$(grep -c '"outcome":"exit"' "$sf" 2>/dev/null)
+check "statusfile-payload-93-is-exit" "1" "$out"
+out=$(grep -c '"exit_code":93' "$sf" 2>/dev/null)
+check "statusfile-payload-93-code" "1" "$out"
+
+rm -f "$sf"
+$CELL run --status-file "$sf" -- sh -c 'exit 80' 2>/dev/null
+out=$(grep -c '"outcome":"exit"' "$sf" 2>/dev/null)
+check "statusfile-payload-80-is-exit" "1" "$out"
+
+rm -f "$sf"
+$CELL run --status-file "$sf" -- /nonexistent-cmd-zzz 2>/dev/null
+out=$(grep -c '"outcome":"setup_failure"' "$sf" 2>/dev/null)
+check "statusfile-execfail-is-setup" "1" "$out"
+out=$(grep -c '"stage":5' "$sf" 2>/dev/null)
+check "statusfile-execfail-stage5" "1" "$out"
+
+rm -f "$sf"
+$CELL run --status-file "$sf" --bind /nonexistent-src-zzz:/work -- echo hi 2>/dev/null
+out=$(grep -c '"stage":3' "$sf" 2>/dev/null)
+check "statusfile-bindfail-stage3" "1" "$out"
+
+# signaled payload: genuine synchronous fault (pid-1 namespace protection
+# does not apply to kernel-generated faults)
+if command -v gcc >/dev/null 2>&1; then
+mkdir -p /tmp/cell-crash-$$
+printf 'int main(void) { *(volatile int *)0 = 42; return 0; }\n' > /tmp/cell-crash-$$/c.c
+if gcc -O0 -o /tmp/cell-crash-$$/crash /tmp/cell-crash-$$/c.c 2>/dev/null; then
+rm -f "$sf"
+$CELL run --status-file "$sf" --bind /tmp/cell-crash-$$:/ct:ro -- /ct/crash 2>/dev/null
+out=$(grep -c '"outcome":"signaled"' "$sf" 2>/dev/null)
+check "statusfile-segv-is-signaled" "1" "$out"
+out=$(grep -c '"signal":11' "$sf" 2>/dev/null)
+check "statusfile-segv-signal11" "1" "$out"
+fi
+rm -rf /tmp/cell-crash-$$
+else
+echo "skip statusfile-segv-* (no gcc)"
+fi
+
+# usage error: no file written, exit 80 — absence+80 is the usage signature
+rm -f "$sf"
+$CELL run --status-file "$sf" --bogus-flag-zzz -- echo hi 2>/dev/null
+rc=$?
+out=0; [ -f "$sf" ] || out=1
+check "statusfile-usage-error-absent" "1" "$out"
+check "statusfile-usage-error-rc80" "80" "$rc"
+
+# atomic write: no temp litter beside the status file
+out=$(ls "$sf".celltmp* 2>/dev/null | wc -l)
+check "statusfile-no-tmp-litter" "0" "$out"
+rm -f "$sf"
 
 echo "---"
 echo "pass=$pass fail=$fail"
