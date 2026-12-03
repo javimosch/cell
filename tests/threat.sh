@@ -349,7 +349,7 @@ out=$($CELL run --net proxy --audit $EAUDIT -- curl -s -m 5 -o /dev/null -w "%{h
 check "egress-lan-denied" "403" "$out"
 
 # 44. explicit exception reaches the server, content intact
-out=$($CELL run --net proxy --egress-allow $LANIP --audit $EAUDIT -- curl -s -m 5 "http://$LANIP:18243/egress-fixture.txt" 2>/dev/null)
+out=$($CELL run --net proxy --egress-allow $LANIP:18243 --audit $EAUDIT -- curl -s -m 5 "http://$LANIP:18243/egress-fixture.txt" 2>/dev/null)
 check "egress-allow-private" "harness-egress-fixture" "$out"
 
 # 45. the allowed connection is evidence with byte counts
@@ -570,6 +570,52 @@ check "proc-bound-evidenced-in-docker" "1" "$out"
 rm -rf /tmp/cell-dnest-$$
 else
 echo "skip proc-bound-evidenced-in-docker (needs docker + static binary at CELL_STATIC)"
+fi
+
+# 53. port-aware egress policy (cell-eou): host:port exact, bare host web-only
+# (80/443), host:* any. The ssh-over-CONNECT surprise: a bare host entry must
+# NOT permit CONNECT to port 22.
+python3 -c "
+import http.server, threading
+for p in (8181, 9191):
+    srv = http.server.HTTPServer(('127.0.0.1', p), http.server.SimpleHTTPRequestHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+import time; time.sleep(30)
+" >/dev/null 2>&1 &
+LPID=$!
+sleep 1
+pe=/tmp/cell-portpol-$$
+out=$($CELL run --net proxy --egress-only 127.0.0.1:8181 -- sh -c '
+curl -s -o /dev/null -w "%{http_code}" --noproxy "" --proxytunnel -x http://127.0.0.1:8118 --max-time 8 http://127.0.0.1:8181/ 2>/dev/null' 2>/dev/null)
+check "port-exact-allowed" "200" "$out"
+rm -f "$pe"
+$CELL run --net proxy --egress-only 127.0.0.1:8181 --audit "$pe" -- sh -c '
+curl -s -o /dev/null --noproxy "" --proxytunnel -x http://127.0.0.1:8118 --max-time 8 http://127.0.0.1:9191/ 2>/dev/null' 2>/dev/null
+out=$(grep -c '"action":"deny-port"' "$pe" 2>/dev/null)
+check "port-mismatch-deny-port-evidenced" "1" "$out"
+out=$($CELL run --net proxy --egress-only '127.0.0.1:*' -- sh -c '
+curl -s -o /dev/null -w "%{http_code}" --noproxy "" --proxytunnel -x http://127.0.0.1:8118 --max-time 8 http://127.0.0.1:9191/ 2>/dev/null' 2>/dev/null)
+check "port-wildcard-allows-any" "200" "$out"
+rm -f "$pe"
+$CELL run --net proxy --egress-only 127.0.0.1 --audit "$pe" -- sh -c '
+curl -s -o /dev/null --noproxy "" --proxytunnel -x http://127.0.0.1:8118 --max-time 8 http://127.0.0.1:8181/ 2>/dev/null' 2>/dev/null
+out=$(grep -c '"action":"deny-port"' "$pe" 2>/dev/null)
+check "bare-entry-high-port-denied" "1" "$out"
+kill $LPID 2>/dev/null
+rm -f "$pe"
+# the original surprise, network-dependent: bare github.com must deny CONNECT :22
+if getent hosts github.com >/dev/null 2>&1; then
+rm -f "$pe"
+$CELL run --net proxy --egress-only github.com --audit "$pe" -- sh -c '
+curl -s -o /dev/null --noproxy "" --proxytunnel -x http://127.0.0.1:8118 --max-time 8 http://github.com:22/ 2>/dev/null
+curl -s -o /dev/null --noproxy "" --proxytunnel -x http://127.0.0.1:8118 --max-time 8 -k https://github.com/ 2>/dev/null' 2>/dev/null
+out=$(grep -c '"port":22,"action":"deny-port"' "$pe" 2>/dev/null)
+check "bare-github-port22-denied" "1" "$out"
+out=$(grep -c '"port":443,"action":"allow"' "$pe" 2>/dev/null)
+check "bare-github-port443-allowed" "1" "$out"
+rm -f "$pe"
+else
+echo "skip bare-github-port* (offline)"
 fi
 
 echo "---"

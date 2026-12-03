@@ -5,7 +5,7 @@
  * CELL_VERSION is duplicated in cell.src (the version command and feedback
  * payload live in machin, the audit record lives here). Keep them in sync.
  */
-#define CELL_VERSION "0.3.0"
+#define CELL_VERSION "0.8.0"
 
 #define CELL_MAX_BINDS 64
 #define CELL_MAX_ENVS 128

@@ -64,6 +64,16 @@ localhost entries exists in every mode.
 |---|---|
 | `--egress-allow HOST` | exception for a private/loopback address that policy would otherwise deny. Repeatable. |
 | `--egress-only HOST` | restrict egress to the named hosts, everything else denied. Repeatable. |
+
+**Port-aware entries** (since 0.8): every HOST above is `host`, `host:port`,
+or `host:*`. A bare host means **web ports only (80/443)** — before 0.8 it
+meant any port, which let `CONNECT github.com:22` (ssh-over-CONNECT) through
+a policy that read as web access. Write `host:22` for exact ports, `host:*`
+for the old any-port semantics explicitly. A host that matches but a port
+that doesn't is denied with the distinct evidence action `deny-port`
+(telling "right host, wrong port" apart from "host not listed"). DNS
+resolution stays port-independent: a `host:443` entry still resolves the
+name, the port gate applies at connect time.
 | `--proxy-port N` | loopback port the in-jail proxy listener uses (default 8118) |
 
 The proxy resolves each destination **once**, checks policy against the
