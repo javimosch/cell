@@ -1,0 +1,9 @@
+# example claude-code harness profile - copy to ~/.config/cell/profiles/claude
+# and edit. one flag per line, expanded by cell run --profile claude.
+# this starting policy: proxied+evidenced network, open egress but ONLY to
+# the web on 443/80 - everything else (incl. SSH, databases, metadata
+# endpoints) fails closed. tighten --egress-only to your actual hosts.
+--net proxy
+--egress-allow *:443
+--egress-allow *:80
+--quiet

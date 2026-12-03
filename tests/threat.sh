@@ -870,5 +870,51 @@ check "chain-legacy-tolerated" "yes" "$out"
 
 rm -f "$CHLOG" "$CHLOG.t" "$CHLOG.d" "$CHLOG.p" "$CHLOG.legacy" /tmp/chainext-$$.py
 
+# --- 50. harness kit: claude-code hook -----------------------------------------
+HOOK=hooks/claude-code-pretooluse.sh
+
+# 50a. a Bash call is rewritten into a cell run wrapping sh -c
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls -la"}}' | CELL_BIN="$CELL" sh "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.command' 2>/dev/null | grep -c '^./build/cell run .*-- sh -c .ls -la.$')
+[ "$out" = "0" ] && out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls -la"}}' | CELL_BIN="$CELL" sh "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.command' 2>/dev/null | grep -c 'cell run .*-- sh -c .ls -la.')
+check "hook-rewrites-bash" "1" "$out"
+
+# 50b. the rewritten command actually executes the payload inside a jail
+inner=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo hookmarker"}}' | CELL_BIN="$CELL" sh "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.command' 2>/dev/null)
+out=$(eval "$inner" 2>/dev/null)
+check "hook-rewrite-actually-runs" "hookmarker" "$out"
+
+# 50c. quotes in the payload survive both shell parse layers exactly
+# (payload echo 'quo ted' -> wrapped -> evals to exactly: quo ted)
+inner=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo '\''quo ted'\''"}}' | CELL_BIN="$CELL" sh "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.command' 2>/dev/null)
+out=$(eval "$inner" 2>/dev/null)
+check "hook-quote-survives" "quo ted" "$out"
+
+# 50d. non-Bash tools pass through with no output
+out=$(printf '%s' '{"tool_name":"Read","tool_input":{"path":"/x"}}' | CELL_BIN="$CELL" sh "$HOOK" 2>/dev/null | wc -c)
+check "hook-nonbash-silent" "0" "$out"
+
+# 50e. idempotence: a command that already is cell run passes through
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"cell run -- echo x"}}' | CELL_BIN="$CELL" sh "$HOOK" 2>/dev/null | wc -c)
+check "hook-idempotent" "0" "$out"
+
+# 50f. missing cell binary fails closed with a typed deny
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | CELL_BIN=/nonexistent-cell sh "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)
+check "hook-fails-closed" "deny" "$out"
+
+# 50g. CELL_HOOK_FAIL=open passes through instead
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | CELL_BIN=/nonexistent-cell CELL_HOOK_FAIL=open sh "$HOOK" 2>/dev/null | wc -c)
+check "hook-fail-open-optin" "0" "$out"
+
+# 50h. CELL_HOOK_DISABLE=1 passes through
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | CELL_BIN="$CELL" CELL_HOOK_DISABLE=1 sh "$HOOK" 2>/dev/null | wc -c)
+check "hook-disable-knob" "0" "$out"
+
+# 50i. profile expansion composes when the profile file exists
+mkdir -p /tmp/cellprof-$$/cell/profiles
+printf -- '--label hooktest\n' > /tmp/cellprof-$$/cell/profiles/claude
+out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"true"}}' | CELL_BIN="$CELL" XDG_CONFIG_HOME=/tmp/cellprof-$$ sh "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.command' 2>/dev/null | grep -c -- '--profile claude')
+check "hook-uses-profile" "1" "$out"
+rm -rf /tmp/cellprof-$$
+
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
