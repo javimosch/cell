@@ -133,6 +133,17 @@
     color: var(--faint); font-size: 13.5px; text-align: center;
   }
   footer a { color: var(--dim); }
+
+  /* polish: terminal glow, section anchor offset, selection tint */
+  .term { box-shadow: 0 20px 60px rgba(0,0,0,.4), 0 0 0 1px rgba(94,234,212,.04), 0 0 44px rgba(94,234,212,.05); }
+  section { scroll-margin-top: 70px; }
+  ::selection { background: rgba(94,234,212,.22); }
+  .hero .badge { animation: badgepulse 4s ease-in-out infinite; }
+  @keyframes badgepulse { 0%,100% { box-shadow: 0 0 0 rgba(94,234,212,0); } 50% { box-shadow: 0 0 18px rgba(94,234,212,.12); } }
+  @media (prefers-reduced-motion: reduce) { .hero .badge { animation: none; } html { scroll-behavior: auto; } }
+  .card .k::before { content: "▸ "; opacity: .6; }
+  nav .links a { position: relative; }
+  nav .links a:hover::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 1px; background: var(--accent); opacity: .7; }
 </style>
 </head>
 <body>
@@ -142,6 +153,7 @@
   <div class="links">
     <a href="#how">how it works</a>
     <a href="#evidence">evidence</a>
+    <a href="#brokerage">credentials</a>
     <a href="#honest">honest limits</a>
     <a href="/cell/quickstart">docs</a>
     <a class="gh" href="https://github.com/javimosch/cell">github</a>
@@ -152,7 +164,7 @@
 
 <div class="hero">
   <img src="/cell/icon.svg" width="120" alt="cell logo" style="margin-bottom:22px">
-  <div class="badge">v0.5 · 57/57 threat checks · 7/7 mutants caught</div>
+  <div class="badge">v0.9.0 · 109/109 threat checks · 7/7 mutants caught</div>
   <h1>Kernel isolation for<br><span class="grad">semi-trusted commands</span></h1>
   <p class="sub">
     cell jails any command in raw Linux namespaces — pivot_root, seccomp, cgroup caps,
@@ -173,16 +185,23 @@
 <span class="p">$</span> cell run --bind ~/proj:/work:rw \
          --bind ~/proj/.git:/work/.git:ro -- make
 
-<span class="c"># mediated egress with policy + evidence</span>
-<span class="p">$</span> cell run --net proxy --egress-only github.com \
-         -- curl -s https://api.github.com
-<span class="o">{"type":"egress","host":"api.github.com","action":"allow",
- "bytes_c2u":841,"bytes_u2c":5379,...}</span></pre>
+<span class="c"># the API key never exists inside the jail — injected host-side,</span>
+<span class="c"># upgraded to verified TLS upstream. Nothing for the payload</span>
+<span class="c"># to steal, override or leak. Port-precise egress, byte-counted.</span>
+<span class="p">$</span> cell run --net proxy --egress-only api.github.com:443 \
+         --credential "api.github.com:Authorization=Bearer env:GH_TOKEN" \
+         -- python3 sync.py
+<span class="o">{"type":"egress","host":"api.github.com","port":443,
+ "action":"allow-inject","injected_header":"Authorization",...}</span>
+
+<span class="c"># why can't this host jail? asked, answered, remediated</span>
+<span class="p">$</span> cell doctor
+<span class="o">{"verdict":"ok","why":"unprivileged user namespaces available"}</span></pre>
   </div>
 
   <div class="stats">
     <div class="stat"><div class="n">~4ms</div><div class="l">per jail, end to end</div></div>
-    <div class="stat"><div class="n">57/57</div><div class="l">threat-harness checks</div></div>
+    <div class="stat"><div class="n">109/109</div><div class="l">threat-harness checks</div></div>
     <div class="stat"><div class="n">0</div><div class="l">runtime dependencies</div></div>
     <div class="stat"><div class="n">7/7</div><div class="l">planted mutants caught</div></div>
   </div>
@@ -243,6 +262,33 @@
   </div>
 </section>
 
+<section id="brokerage">
+  <h2>Credentials that never enter the jail</h2>
+  <p class="lede">
+    The hard problem of agentic automation: the payload <em>needs</em> the API key to do its job —
+    and scoped egress can't contain a credential, because the key is omnipotent on the one host
+    the workflow must allow. Brokerage moves the secret out. The payload speaks plain HTTP;
+    the parent injects the credential host-side and upgrades to verified TLS.
+    The key exists nowhere in the jail — not in env, not on loopback, nowhere.
+  </p>
+  <div class="grid">
+    <div class="card">
+      <div class="k">injection</div>
+      <h3>Forwarded, signed, upstream</h3>
+      <p><code>--credential host:Header=env:VAR</code> — read once in the parent at spawn. A payload sniffing its own loopback recovers nothing; a payload sending a bogus Authorization header gets it stripped and replaced.</p>
+    </div>
+    <div class="card">
+      <div class="k">ssh</div>
+      <h3>Keys that never cross</h3>
+      <p><code>--ssh-agent</code> bind-mounts the host agent socket: signing happens host-side, private keys never enter. git-over-ssh composes with port-precise egress — <code>ssh.github.com:443</code> and nothing else.</p>
+    </div>
+    <div class="card">
+      <div class="k">proof</div>
+      <h3>Verified, not claimed</h3>
+      <p>The full loop — clone private repo, LLM improves code, push branch, open PR — ran inside one jail with <code>keys-in-jail: 0</code>. Three credential types coexisting, every connection evidenced.</p>
+    </div>
+  </div>
+</section>
 <section id="matrix">
   <h2>Verified where it matters — on hosts that differ</h2>
   <p class="lede">
@@ -252,7 +298,7 @@
   </p>
   <table>
     <tr><th>host</th><th>kernel</th><th>result</th></tr>
-    <tr><td>dev laptop</td><td>6.8</td><td class="ok">reference host — harness now at 57 checks</td></tr>
+    <tr><td>dev laptop</td><td>6.8</td><td class="ok">reference host — harness now at 109 checks</td></tr>
     <tr><td>cloud VPS</td><td>6.8.0-147</td><td class="ok">45 pass + 3 skips</td></tr>
     <tr><td>aws EC2 (Amazon Linux)</td><td>6.1.188</td><td class="ok">45 pass + 3 skips</td></tr>
     <tr><td>bare-metal server</td><td>6.8.0-100</td><td class="ok">42 pass + 6 skips</td></tr>
@@ -265,7 +311,7 @@
   <div class="cards">
     <div class="card"><h3>Running AI-generated code</h3><p>The agent wrote it, you run it unread — no network, no host files, no env tokens, evidence after. The check stops being a decision.</p></div>
     <div class="card"><h3>Supply-chain installs</h3><p><code>npm install</code> that can reach exactly the registry and nothing else — can't see your keys, can't exfiltrate, every connection logged.</p></div>
-    <div class="card"><h3>Scoped API egress</h3><p>The job reaches <em>only</em> api.github.com — resolve-once-dial-literal, no SSRF bridge, byte counts in the audit trail.</p></div>
+    <div class="card"><h3>Agents that open their own PRs</h3><p>Clone private, edit, push, open the PR — verified end-to-end with zero key material inside. ssh or https, either way the credential never crosses.</p></div>
   </div>
   <p style="text-align:center;margin-top:18px"><a href="/cell/use-cases">All use cases, copy-pasteable — including what it means for a risk register →</a></p>
 </section>
@@ -279,7 +325,8 @@
     <ul>
       <li>No image format, no registry, no orchestration — deliberately, permanently. That's the Docker trap.</li>
       <li>Egress mediation covers proxy-aware HTTP/HTTPS only; no arbitrary TCP/UDP.</li>
-      <li>CONNECT tunnels TLS end-to-end, so the proxy meters but cannot inspect inside TLS. Credential brokerage is a separate design question on the roadmap.</li>
+      <li>CONNECT tunnels TLS end-to-end, so the proxy meters but cannot inspect inside TLS. Credentialed traffic is the deliberate exception: the payload speaks plain HTTP, the proxy terminates upstream TLS — injected requests are inspectable because cell itself is the endpoint.</li>
+      <li>ssh-agent forwarding is a raw signing oracle — the agent protocol has no scoping. Egress policy is what constrains it; never combine <code>--ssh-agent</code> with wide egress.</li>
       <li>Best-effort cgroup limits depend on host delegation — cell warns rather than claims.</li>
     </ul>
   </div>

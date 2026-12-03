@@ -9,27 +9,33 @@ permalink: /quickstart
 
 From zero to a jailed command in about two minutes.
 
-## 1. Install machin
+## 1. Install the binary
 
-cell is written in machin and compiles with it. You need **machin ≥ 0.149**:
-
-```sh
-curl -sL https://github.com/javimosch/machin/releases/latest/download/machin-v0.149.0-linux-amd64 \
-  -o ~/.local/bin/machin && chmod +x ~/.local/bin/machin
-```
-
-## 2. Build cell
+One static binary, no runtime dependencies:
 
 ```sh
-git clone https://github.com/javimosch/cell
-cd cell
-./build.sh        # produces build/cell — one small native binary
+curl -sL https://github.com/javimosch/cell/releases/latest/download/cell-linux-x86_64 \
+  -o ~/.local/bin/cell && chmod +x ~/.local/bin/cell
+# verify against the published checksum
+curl -sL https://github.com/javimosch/cell/releases/latest/download/cell-sha256.txt
+sha256sum ~/.local/bin/cell
 ```
 
-There is nothing else to install. No root, no daemon, no container runtime,
-no image to pull. The binary is the whole product.
+No root, no daemon, no container runtime, no image to pull. The binary is
+the whole product. (Building from source instead: clone the repo, install
+machin ≥ 0.149, `./build.sh`.)
 
-## 3. Jail something
+## 1b. Check the host can jail
+
+```sh
+cell doctor
+```
+
+One JSON object: if this host can't create user namespaces — default docker,
+unprivileged LXC, a sysctl disable — the verdict says exactly why and the
+`fix` field says exactly what to change.
+
+## 2. Jail something
 
 ```sh
 ./build/cell run -- echo hello from inside
@@ -40,7 +46,7 @@ boundary — own process tree, own filesystem view, own loopback-only network �
 assembled and torn down in about **4 milliseconds**. Outside, you never left
 your user account.
 
-## 4. Give it work to do
+## 3. Give it work to do
 
 ```sh
 # mount a project read-write, work in it
@@ -53,7 +59,7 @@ your user account.
 ./build/cell run --env API_KEY -- python3 agent.py
 ```
 
-## 5. Network, when you actually need it
+## 4. Network, when you actually need it
 
 Default is no network at all. When a payload legitimately needs egress:
 
@@ -66,11 +72,22 @@ Default is no network at all. When a payload legitimately needs egress:
 ```
 
 Every connection decision lands in the audit log as JSON evidence.
+Bare host entries cover web ports 80/443; write `host:port` for exact ports
+or `host:*` for any port.
 
-## 6. Prove it to yourself
+And when the payload needs a credential, don't pass it in — inject it:
 
 ```sh
-./tests/threat.sh    # 48 containment checks, must print pass=48 fail=0
+# the key is read once host-side and never exists inside the jail
+cell run --net proxy --egress-only api.github.com \
+       --credential "api.github.com:Authorization=Bearer env:GH_TOKEN" \
+       -- python3 sync.py
+```
+
+## 5. Prove it to yourself
+
+```sh
+./tests/threat.sh    # 100+ containment checks, must print fail=0
 ```
 
 The harness doesn't test that features work — it attacks the jail and checks
