@@ -268,7 +268,7 @@ func proxy_conn_inner(c) {
 		return
 	}
 	if method != "CONNECT" && ci >= 0 {
-		proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci, "", "")
+		proxy_conn_inject(c, host, ipstr, port, method, rewrite, head, rest, t0, ci, "", "")
 		return
 	}
 
@@ -387,18 +387,26 @@ func pump_u2c_tls(srcls, dst, done) {
 // the header block (any payload-supplied header of the injected name is
 // stripped — the payload cannot override or duplicate the credential),
 // inject, upgrade to verified TLS on 443, and stream both ways.
-func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci, hosthdr, vianote) {
-	up, derr := dial_timeout(ipstr, 443, 10000)
+func proxy_conn_inject(c, host, ipstr, port, method, rewrite, head, rest, t0, ci, hosthdr, vianote) {
+	// upstream port: the one the payload asked for — silently dialing 443 for
+	// a request aimed at another port means talking to a DIFFERENT service
+	// than requested (cell-eaw). Only the canonical plain-http port 80 maps
+	// to TLS 443. Credential safety never depends on the port: the header is
+	// only sent after verified TLS, so a non-TLS service fails loudly here,
+	// and port reachability itself is egress-policy's job (host:port entries).
+	uport := port
+	if port == 80 { uport = 443 }
+	up, derr := dial_timeout(ipstr, uport, 10000)
 	if up < 0 {
 		write(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
-		egress_audit(host, ipstr, 443, "dial-failed", 0, 0, now_ms() - t0, ",\"reason\":\"" + derr + "\"")
+		egress_audit(host, ipstr, uport, "dial-failed", 0, 0, now_ms() - t0, ",\"reason\":\"" + derr + "\"")
 		close(c)
 		return
 	}
 	tls := tls_client_fd(up, host)
 	if tls == 0 {
 		write(c, "HTTP/1.1 502 Bad Gateway\r\nx-cell: tls-upstream-failed\r\n\r\n")
-		egress_audit(host, ipstr, 443, "tls-failed", 0, 0, now_ms() - t0, "")
+		egress_audit(host, ipstr, uport, "tls-failed", 0, 0, now_ms() - t0, "")
 		close(c)
 		close(up)
 		return
@@ -491,7 +499,7 @@ func proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci, host
 	tls_close(tls)
 	close(c)
 	// the evidence record names the header and the host — never the value.
-	egress_audit(host, ipstr, 443, "allow-inject", c2u, u2c, now_ms() - t0, ",\"injected_header\":\"" + jesc(hname) + "\"" + vianote + note)
+	egress_audit(host, ipstr, uport, "allow-inject", c2u, u2c, now_ms() - t0, ",\"injected_header\":\"" + jesc(hname) + "\"" + vianote + note)
 }
 
 // ---- reverse-injection listeners (v0.7) -----------------------------------
@@ -564,7 +572,7 @@ func proxy_conn_reverse(c, ci, t0) {
 			return
 		}
 	}
-	proxy_conn_inject(c, host, ipstr, method, rewrite, head, rest, t0, ci, host, ",\"via\":\"reverse\"")
+	proxy_conn_inject(c, host, ipstr, 443, method, rewrite, head, rest, t0, ci, host, ",\"via\":\"reverse\"")
 }
 
 func proxy_loop_reverse(lfd, ci) {

@@ -92,6 +92,16 @@ proxy, and cell injects the credential **host-side** before upgrading to
 verified TLS upstream. The secret never exists inside the jail — not in its
 environment, not on its loopback, nowhere.
 
+**Port semantics** (since 0.8.0): the payload's requested port is the upstream
+port — a plain-http request to `host:8080` dials TLS to 8080, never silently
+to 443. The one exception is the canonical upgrade: port 80 maps to TLS 443.
+A non-TLS service fails loudly (`tls-failed` evidence at the correct port),
+and the credential is only ever sent after verified TLS, so nothing leaks.
+For HTTPS services on non-standard ports the payload simply uses
+`http://host:8443/` — and `--egress-only host:8443` pins exactly that service.
+A credentialed host is immune to the plaintext-forward denial only for the
+ports egress policy permits, like everything else.
+
 ```
 cell run --net proxy --egress-only api.anthropic.com \
          --credential "api.anthropic.com:x-api-key=env:ANTHROPIC_KEY" \

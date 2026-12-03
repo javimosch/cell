@@ -641,6 +641,29 @@ except Exception:
 check "label-json-escaped" "1" "$out"
 rm -f "$lf"
 
+# 55. credentialed injection port honesty (cell-eaw): a request to another
+# port must dial THAT port (loud TLS failure against a plain service), never
+# silently rewrite to 443 — the payload asked for one service and must not
+# talk to another. Canonical 80->443 upgrade is the documented exception.
+python3 -c "
+import http.server, threading
+srv = http.server.HTTPServer(('127.0.0.1', 8182), http.server.SimpleHTTPRequestHandler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+import time; time.sleep(30)
+" >/dev/null 2>&1 &
+PLPID=$!
+sleep 1
+ew=/tmp/cell-eaw-$$
+rm -f "$ew"
+K=pinsecret $CELL run --net proxy --egress-only '127.0.0.1:*' --credential "127.0.0.1:X-Key=env:K" --audit "$ew" -- sh -c '
+curl -s -o /dev/null --noproxy "" -x http://127.0.0.1:8118 --max-time 8 http://127.0.0.1:8182/beside 2>/dev/null' 2>/dev/null
+out=$(grep -c '"port":8182,"action":"tls-failed"' "$ew" 2>/dev/null)
+check "cred-port-not-rewritten-evidenced" "1" "$out"
+out=$(grep -c '"port":443' "$ew" 2>/dev/null)
+check "cred-no-silent-443-in-evidence" "0" "$out"
+kill $PLPID 2>/dev/null
+rm -f "$ew"
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
