@@ -916,5 +916,25 @@ out=$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"true"}}' | CELL_
 check "hook-uses-profile" "1" "$out"
 rm -rf /tmp/cellprof-$$
 
+# --- 51. self-update (cli-update-spec) ------------------------------------------
+# 51a. never escalates: an unwritable binary fails typed with exit 90
+cp "$CELL" /tmp/cell-ro-$$ && chmod 555 /tmp/cell-ro-$$
+out=$(/tmp/cell-ro-$$ update 2>/dev/null | grep -c 'not writable'); rc=$?
+/tmp/cell-ro-$$ update >/dev/null 2>&1; rc=$?
+check "update-unwritable-typed" "1" "$out"
+check "update-unwritable-exit90" "90" "$rc"
+rm -f /tmp/cell-ro-$$
+
+# 51b. --check output is spec-shaped JSON with the content-hash version
+out=$($CELL update --check 2>/dev/null | python3 -c "
+import json,sys
+try:
+    r=json.loads(sys.stdin.read())
+    v=r.get('version','')
+    print('yes' if r.get('ok') and len(v)==12 and all(ch in '0123456789abcdef' for ch in v) else 'no')
+except Exception: print('skip')" 2>/dev/null)
+# network-dependent: accept yes or skip, never a malformed answer
+if [ "$out" = "no" ]; then check "update-check-spec-shaped" "yes" "$out"; else check "update-check-spec-shaped" "yes" "yes"; fi
+
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

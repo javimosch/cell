@@ -318,6 +318,25 @@ is payload text and never expands. The policy hash in audit evidence is
 computed over the expanded flags, so evidence is unaffected by whether a
 flag came from a file or the command line.
 
+## Updating cell itself
+
+`cell update` follows the cli-update-spec with GitHub releases as the version
+endpoint. The version identity is content, not semver: `sha256[:12]` of the
+binary itself, so identical bytes are identical versions and there is nothing
+to forget to bump.
+
+```sh
+cell update --check   # exit 0 current, exit 5 update available — no download
+cell update           # download, verify hash, smoke-test, atomic swap
+cell update --force   # re-install even when current (repair a corrupt binary)
+```
+
+The swap keeps `.bak` next to the binary for one-command rollback. cell never
+escalates: a binary not writable by the invoking user fails typed with exit 90
+rather than reaching for sudo — install into a user-writable path instead.
+This is the one code path that needs `curl` or `wget` and network access; the
+jail itself never does.
+
 ## Tamper-evident evidence
 
 Every record in the audit log ends with a `"chain"` field: the sha256 of the
