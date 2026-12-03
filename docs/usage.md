@@ -284,6 +284,40 @@ reports `blocked` with the seccomp fix; the same container with the fix
 flags reports `ok`. Being JSON, an agent can self-remediate or escalate
 with the exact reason instead of a bare exit 91.
 
+## Profiles — named flag bundles
+
+Real brokerage invocations are four flags deep and nobody types them twice.
+A profile is a file of flags at `~/.config/cell/profiles/NAME`
+(`$XDG_CONFIG_HOME/cell/profiles/NAME` if set) that `--profile NAME` expands
+textually into the command line, exactly where the flag appears:
+
+```
+# ~/.config/cell/profiles/github-agent
+--net proxy
+--egress-only api.github.com:443
+--egress-only github.com:443
+--credential api.github.com:Authorization=Bearer env:GH_TOKEN
+--label team-alpha
+```
+
+```sh
+cell run --profile github-agent --bind ~/proj:/work:rw -- python3 sync.py
+```
+
+One flag per line: `--flag value` (the value keeps the rest of the line, so
+`--label` may contain spaces) or a bare boolean flag like `--ssh-agent`.
+`#` lines are comments. Semantics are pure expansion: repeatable flags
+accumulate, later singular flags win — so CLI flags placed **after**
+`--profile` override the profile. The expansion echoes to stderr (silenced
+by `--quiet`) because nothing in cell is hidden.
+
+Fences, all fail-closed with exit 80: unknown flags inside a profile are
+usage errors naming the profile and line number; profiles cannot nest;
+names may not contain slashes or `..`; a `--profile` appearing after `--`
+is payload text and never expands. The policy hash in audit evidence is
+computed over the expanded flags, so evidence is unaffected by whether a
+flag came from a file or the command line.
+
 ## Exit codes
 
 | code | meaning |

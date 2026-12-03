@@ -750,5 +750,49 @@ echo "skip doctor-docker-* (no docker or static binary)"
 fi
 
 echo "---"
+
+# --- 48. --profile expansion -------------------------------------------------
+PXDG=/tmp/cell-prof-xdg-$$
+mkdir -p "$PXDG/cell/profiles"
+printf -- '--net none\n--mem 96M\n--label pin profile\n' > "$PXDG/cell/profiles/pinprof"
+
+# 48a. expansion applies: mem cap and label land in evidence
+XDG_CONFIG_HOME="$PXDG" $CELL run --profile pinprof --quiet --audit /tmp/cell-pa-$$.jsonl -- echo hi >/dev/null 2>&1
+out=$(python3 -c "
+import json
+r=json.loads(open('/tmp/cell-pa-$$.jsonl').read().strip().splitlines()[-1])
+print('yes' if r.get('mem_max')==100663296 and r.get('label')=='pin profile' and r.get('net')=='none' else 'no')" 2>/dev/null)
+check "profile-expands-into-evidence" "yes" "$out"
+
+# 48b. missing profile fails closed with typed error, exit 80
+out=$(XDG_CONFIG_HOME="$PXDG" $CELL run --profile absent-prof -- echo hi 2>&1); rc=$?
+echo "$out" | grep -q 'no profile at' && gq=yes || gq=no
+[ $rc -eq 80 ] && rcq=yes || rcq=no
+check "profile-missing-typed" "yes" "$gq"
+check "profile-missing-exit80" "yes" "$rcq"
+
+# 48c. traversal name refused
+out=$(XDG_CONFIG_HOME="$PXDG" $CELL run --profile ../x -- echo hi 2>&1)
+echo "$out" | grep -q 'invalid profile name' && gq=yes || gq=no
+check "profile-traversal-refused" "yes" "$gq"
+
+# 48d. nesting refused
+printf -- '--profile pinprof\n' > "$PXDG/cell/profiles/nestprof"
+out=$(XDG_CONFIG_HOME="$PXDG" $CELL run --profile nestprof -- echo hi 2>&1)
+echo "$out" | grep -q 'cannot nest' && gq=yes || gq=no
+check "profile-nesting-refused" "yes" "$gq"
+
+# 48e. unknown flag error carries profile name + line number
+printf -- '--net none\n--bogus z\n' > "$PXDG/cell/profiles/badprof"
+out=$(XDG_CONFIG_HOME="$PXDG" $CELL run --profile badprof -- echo hi 2>&1)
+echo "$out" | grep -q "badprof' line 2" && gq=yes || gq=no
+check "profile-error-line-number" "yes" "$gq"
+
+# 48f. --profile after -- is payload text, never expanded
+out=$(XDG_CONFIG_HOME="$PXDG" $CELL run -- echo --profile pinprof 2>/dev/null)
+check "profile-payload-boundary" "--profile pinprof" "$out"
+
+rm -rf "$PXDG" /tmp/cell-pa-$$.jsonl
+
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
