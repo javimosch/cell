@@ -17,6 +17,7 @@
 #include <linux/landlock.h>
 #include <net/if.h>
 #include <netdb.h>
+#include <pthread.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -218,6 +219,21 @@ static int cell_child(void *unused) {
 				cell_die(CELL_STAGE_ROOTFS, errno, "rinject fd pass");
 			close(rfd);
 		}
+		/* DNS shim: UDP listener on loopback:53, answered parent-side with
+		   egress-aligned policy (dnsproxy.h). Resolution in a mediated netns
+		   exists so direct-resolution preflights tell the truth quickly. */
+		int dfd = socket(AF_INET, SOCK_DGRAM, 0);
+		if (dfd < 0) cell_die(CELL_STAGE_ROOTFS, errno, "dns socket");
+		struct sockaddr_in da;
+		memset(&da, 0, sizeof da);
+		da.sin_family = AF_INET;
+		da.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		da.sin_port = htons(53);
+		if (bind(dfd, (struct sockaddr *)&da, sizeof da) != 0)
+			cell_die(CELL_STAGE_ROOTFS, errno, "dns bind");
+		if (cell_send_fd(cell_fdpipe[1], dfd) != 0)
+			cell_die(CELL_STAGE_ROOTFS, errno, "dns fd pass");
+		close(dfd);
 		close(cell_fdpipe[1]);
 	}
 
@@ -298,6 +314,14 @@ static int cell_child(void *unused) {
 	   fails fast instead of hanging on unreachable DNS. */
 	if (cell_cfg.net == 1)
 		cell_write_file(CELL_INNER("/etc/nsswitch.conf"), "passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n");
+	else if (cell_cfg.net == 2) {
+		/* proxy mode: DNS exists — the in-netns shim answers on loopback:53,
+		   resolved parent-side with egress policy applied (dnsproxy.h). This
+		   is what lets direct-resolution clients fail fast and truthfully
+		   instead of dying on a missing /etc/resolv.conf. */
+		cell_write_file(CELL_INNER("/etc/nsswitch.conf"), "passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n");
+		cell_write_file(CELL_INNER("/etc/resolv.conf"), "nameserver 127.0.0.1\n");
+	}
 	else
 		cell_write_file(CELL_INNER("/etc/nsswitch.conf"), "passwd: files\ngroup: files\nshadow: files\nhosts: files\n");
 

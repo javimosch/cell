@@ -134,7 +134,20 @@ cell run --net proxy --egress-only api.anthropic.com \
          --env-set ANTHROPIC_BASE_URL=http://api.anthropic.com -- python3 agent.py
 ```
 
-### Plain-HTTP forward is denied by default
+### DNS inside the jail (proxy mode)
+
+`/etc/resolv.conf` exists in proxy mode and points at a shim on
+`127.0.0.1:53`: the parent resolves host-side and answers inside the jail.
+This exists so clients with direct-resolution preflights fail fast and
+truthfully instead of dying misleadingly on a missing resolv.conf.
+**Resolution is egress-aligned**: with `--egress-only`, only listed names
+resolve — an unrestricted resolver would be a covert exfiltration channel
+(data hides in query names). Unlisted names get fast NXDOMAIN. AAAA returns
+NODATA (the jail has no v6 route). Direct connection after resolution still
+fails — there is no outbound route; resolution is a truth-telling service,
+not a connectivity bypass.
+
+## Plain-HTTP forward is denied by default
 
 Forward-mode plain HTTP to a **public** port-80 host with no credential
 entry is denied with typed evidence (`deny-plaintext-forward`). Modern

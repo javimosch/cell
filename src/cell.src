@@ -1,4 +1,4 @@
-extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_spawn() i64 fn cell_wait() i64 fn cell_proxy_fd() i32 fn cell_lookup_ipv4(string) i64 fn cell_audit_line(string) i32 fn cell_opt_proxy_port(i64) i32 fn cell_add_rinject(i64) i32 fn cell_rinject_fd(i64) i32 }
+extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_spawn() i64 fn cell_wait() i64 fn cell_proxy_fd() i32 fn cell_lookup_ipv4(string) i64 fn cell_audit_line(string) i32 fn cell_opt_proxy_port(i64) i32 fn cell_add_rinject(i64) i32 fn cell_rinject_fd(i64) i32 fn cell_dns_fd() i32 fn cell_dns_policy_entry(string) i32 fn cell_dns_begin(i64) i32 }
 
 func version() (s) { s = "0.7.0" }
 
@@ -387,6 +387,13 @@ func main() {
 	if rc == 0 && netmode == "proxy" {
 		lfd := cell_proxy_fd()
 		if lfd >= 0 { go proxy_loop(lfd) }
+		// DNS shim policy mirrors egress-only exactly: resolution may never be
+		// a wider channel than the proxy itself (query names are exfiltration).
+		for _, eh := range g_egress_only {
+			cell_dns_policy_entry(eh)
+		}
+		dfd := cell_dns_fd()
+		if dfd >= 0 { cell_dns_begin(dfd) }
 		ri := 0
 		for ri < len(g_rinj_ports) {
 			rfd := cell_rinject_fd(ri)

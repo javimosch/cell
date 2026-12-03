@@ -442,14 +442,32 @@ out=$($CELL run --net proxy --audit /tmp/ptf-harness.jsonl -- curl -s -m 8 -o /d
 check "plaintext-forward-denied" "403" "$out"
 out=$(grep -c 'deny-plaintext-forward' /tmp/ptf-harness.jsonl 2>/dev/null)
 check "plaintext-forward-evidence" "1" "$out"
-out=$($CELL run --net proxy -- curl -s -m 8 -p -o /dev/null -w "%{http_code}" http://example.com/ 2>/dev/null)
-check "plaintext-connect-escape" "200" "$out"
+# the escape property cell controls: CONNECT-to-80 is NOT caught by the
+# plaintext-forward denial. Upstream port-80 behavior is environmentally
+# unstable (filtering networks inject 403s), so assert on our own evidence.
+$CELL run --net proxy --audit /tmp/ptf-escape.jsonl -- curl -s -m 8 -p -o /dev/null http://example.com/ 2>/dev/null
+out=$(grep -c 'deny-plaintext-forward' /tmp/ptf-escape.jsonl 2>/dev/null || true)
+check "plaintext-connect-escape" "0" "$out"
 out=$(CELL_INJ_TEST3=x $CELL run --net proxy --credential example.com:X-Inj=env:CELL_INJ_TEST3 -- curl -s -m 8 -o /dev/null -w "%{http_code}" http://example.com/ 2>/dev/null)
 check "plaintext-credentialed-unaffected" "200" "$out"
 else
 echo "skip plaintext-forward-* (offline)"
 fi
-rm -f /tmp/ptf-harness.jsonl
+rm -f /tmp/ptf-harness.jsonl /tmp/ptf-escape.jsonl
+
+# 51. DNS shim (proxy mode): resolv.conf exists, resolution is egress-aligned
+out=$($CELL run --net proxy -- cat /etc/resolv.conf 2>/dev/null | head -1)
+check "dns-shim-resolv-conf" "nameserver 127.0.0.1" "$out"
+out=$($CELL run -- cat /etc/resolv.conf 2>&1 | grep -v "^cell: warning" | head -1)
+check "dns-shim-none-mode-absent" "cat: /etc/resolv.conf: No such file or directory" "$out"
+if getent hosts github.com >/dev/null 2>&1; then
+out=$($CELL run --net proxy --egress-only github.com -- python3 -c "import socket; print(socket.gethostbyname("github.com"))" 2>/dev/null | grep -c '^[0-9]')
+check "dns-shim-listed-resolves" "1" "$out"
+out=$($CELL run --net proxy --egress-only github.com -- python3 -c "import socket; socket.gethostbyname("unlisted.example"); print("RESOLVED")" 2>/dev/null | grep -c RESOLVED)
+check "dns-shim-unlisted-denied" "0" "$out"
+else
+echo "skip dns-shim-resolve-* (offline)"
+fi
 
 # 48. localhost resolves even in files-only nsswitch mode (synthetic /etc/hosts)
 out=$($CELL run -- sh -c 'getent hosts localhost >/dev/null 2>&1 && echo resolved || echo failed' 2>/dev/null)

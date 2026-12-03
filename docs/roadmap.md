@@ -143,9 +143,9 @@ ride along), response-path credential-equivalents (documented residual),
   loopback listener accepting origin-form requests, injecting, and dialing
   the configured upstream unlocks them — no MITM. The highest-value item
   in this backlog.
-- **DNS story for proxy mode** (beads cell-4dx, P2): direct-resolution
-  clients die misleadingly (no resolv.conf, no outbound route by design).
-  Either a proxy-mediated DNS shim or loud documentation.
+- **DNS story for proxy mode** — DONE 2026-12-01: policy-aligned DNS shim
+  on loopback:53, egress-only-restricted resolution, fast NXDOMAIN for
+  unlisted names. Direct-resolution preflights now fail truthfully.
 - plain-HTTP forward without injection fails as confusing port-80 404
   (beads cell-k6v, P2) — typed denial or loud docs.
 
