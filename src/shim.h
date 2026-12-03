@@ -24,6 +24,7 @@
 #include <sys/socket.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <sys/file.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
@@ -144,6 +145,7 @@ static void cell_bind_or_link(const char *host, const char *inner) {
 #include "seccomp.h"
 #include "landlock.h"
 #include "cgroup.h"
+#include "chain.h"
 #include "audit.h"
 #include "doctor.h"
 

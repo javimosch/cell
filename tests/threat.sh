@@ -794,5 +794,81 @@ check "profile-payload-boundary" "--profile pinprof" "$out"
 
 rm -rf "$PXDG" /tmp/cell-pa-$$.jsonl
 
+# --- 49. tamper-evident audit chain -------------------------------------------
+CHLOG=/tmp/cell-chain-$$
+rm -f "$CHLOG"
+
+cat > /tmp/chainext-$$.py <<'EOF'
+import hashlib, sys
+prev = '0'*64
+ok = True
+for line in open(sys.argv[1]).read().strip().splitlines():
+    idx = line.rfind(',"chain":"')
+    if idx < 0: ok = False; break
+    chain = line[idx+10:idx+74]
+    content = line[:idx] + '}'
+    if hashlib.sha256((prev + content).encode()).hexdigest() != chain: ok = False; break
+    prev = chain
+print('yes' if ok else 'no')
+EOF
+
+# 49a. records carry chain fields and verify clean
+$CELL run --quiet --audit "$CHLOG" -- echo c1 >/dev/null 2>&1
+$CELL run --quiet --audit "$CHLOG" -- echo c2 >/dev/null 2>&1
+out=$($CELL audit --file "$CHLOG" --verify 2>/dev/null | grep -c '"ok":true')
+check "chain-verifies-clean" "1" "$out"
+
+# 49b. external recomputation agrees (sha256 is the real sha256)
+out=$(python3 /tmp/chainext-$$.py "$CHLOG")
+check "chain-externally-recomputable" "yes" "$out"
+
+# 49c. tampering with record content is detected at the right line
+cp "$CHLOG" "$CHLOG.t"
+python3 - "$CHLOG.t" <<'EOF'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+lines[0] = lines[0].replace('c1', 'XX')
+open(p, 'w').write(chr(10).join(lines) + chr(10))
+EOF
+out=$($CELL audit --file "$CHLOG.t" --verify 2>/dev/null | grep -c '"first_bad_line":1')
+check "chain-tamper-detected" "1" "$out"
+
+# 49d. surgical deletion of the middle record is detected
+cp "$CHLOG" "$CHLOG.d"
+$CELL run --quiet --audit "$CHLOG.d" -- echo c3 >/dev/null 2>&1
+python3 - "$CHLOG.d" <<'EOF'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines(True)
+del lines[1]
+open(p, 'w').write(''.join(lines))
+EOF
+out=$($CELL audit --file "$CHLOG.d" --verify 2>/dev/null | grep -c '"ok":false')
+check "chain-deletion-detected" "1" "$out"
+
+# 49e. concurrent writers never fork the chain
+rm -f "$CHLOG.p"
+for cw in 1 2 3 4 5 6; do
+	$CELL run --quiet --audit "$CHLOG.p" -- echo w$cw >/dev/null 2>&1 &
+done
+wait
+out=$($CELL audit --file "$CHLOG.p" --verify 2>/dev/null | grep -c '"ok":true')
+check "chain-concurrent-no-fork" "1" "$out"
+lines=$(wc -l < "$CHLOG.p")
+check "chain-concurrent-all-lines" "6" "$lines"
+
+# 49f. legacy unchained lines are tolerated, counted honestly
+rm -f "$CHLOG.legacy"
+echo '{"type":"run","legacy":true}' > "$CHLOG.legacy"
+$CELL run --quiet --audit "$CHLOG.legacy" -- echo after >/dev/null 2>&1
+out=$($CELL audit --file "$CHLOG.legacy" --verify 2>/dev/null | python3 -c "
+import json,sys
+r=json.loads(sys.stdin.read())
+print('yes' if r.get('ok') and r.get('unchained')==1 and r.get('chained')==1 else 'no')" 2>/dev/null)
+check "chain-legacy-tolerated" "yes" "$out"
+
+rm -f "$CHLOG" "$CHLOG.t" "$CHLOG.d" "$CHLOG.p" "$CHLOG.legacy" /tmp/chainext-$$.py
+
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

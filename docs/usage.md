@@ -318,6 +318,34 @@ is payload text and never expands. The policy hash in audit evidence is
 computed over the expanded flags, so evidence is unaffected by whether a
 flag came from a file or the command line.
 
+## Tamper-evident evidence
+
+Every record in the audit log ends with a `"chain"` field: the sha256 of the
+previous line's chain concatenated with this record's text (64 zeros for the
+first line). Writers serialize with `flock` around read-tail + append, so
+concurrent cells sharing one log can never fork the chain.
+
+```sh
+cell audit --verify            # {"ok":true,"lines":N,"chained":N,...}
+```
+
+What this proves, honestly: any surgical edit, deletion, reordering or
+insertion anywhere in the history invalidates verification at exactly the
+line where continuity breaks. What it does not prove: anything against the
+host operator, who can always rewrite the whole file — **anchoring** is what
+turns tamper-evidence into tamper-proofness: copy the `head` hash from
+`--verify` output anywhere off-host (another machine, a pasted message, a
+hart page), and any later rewrite of history fails verification against the
+anchored head. Legacy unchained lines from pre-0.10 logs are tolerated and
+counted as `unchained`, never silently trusted.
+
+The format is implementation-independent — fixed-length hex makes the
+concatenation unambiguous, so verification never depends on cell itself:
+
+```python
+# recompute externally: chain = sha256hex(prevchain + record_without_chain_field)
+```
+
 ## Exit codes
 
 | code | meaning |
