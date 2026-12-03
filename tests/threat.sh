@@ -716,6 +716,39 @@ check "sshagent-fails-closed" "1" "$out"
 out=$($CELL run --ssh-agent -- sh -c 'ls /root/.ssh/id_rsa /home/*/.ssh/id_rsa 2>&1 | head -1' 2>/dev/null | grep -ci 'no such')
 check "sshagent-no-key-material" "1" "$out"
 
+# 58. cell doctor: accurate namespace-availability diagnosis (cell-vvt slice)
+out=$($CELL doctor 2>/dev/null | python3 -c "
+import json,sys
+try:
+    d = json.loads(sys.stdin.read())
+    print(d.get('verdict','missing'))
+except Exception:
+    print('unparseable')" 2>/dev/null)
+check "doctor-json-verdict-ok-on-host" "ok" "$out"
+out=$($CELL doctor 2>/dev/null | grep -c '"fix"')
+check "doctor-carries-fix-field" "1" "$out"
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && [ -x "${CELL_STATIC:-/tmp/cell-static}" ]; then
+mkdir -p /tmp/cell-ddoc-$$
+cp "${CELL_STATIC:-/tmp/cell-static}" /tmp/cell-ddoc-$$/cell
+out=$(timeout 60 docker run --rm -v /tmp/cell-ddoc-$$:/dt alpine:3.19 /dt/cell doctor 2>/dev/null | python3 -c "
+import json,sys
+try:
+    print(json.loads(sys.stdin.read()).get('verdict','missing'))
+except Exception:
+    print('unparseable')" 2>/dev/null)
+check "doctor-default-docker-blocked" "blocked" "$out"
+out=$(timeout 60 docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v /tmp/cell-ddoc-$$:/dt alpine:3.19 /dt/cell doctor 2>/dev/null | python3 -c "
+import json,sys
+try:
+    print(json.loads(sys.stdin.read()).get('verdict','missing'))
+except Exception:
+    print('unparseable')" 2>/dev/null)
+check "doctor-fixed-docker-ok" "ok" "$out"
+rm -rf /tmp/cell-ddoc-$$
+else
+echo "skip doctor-docker-* (no docker or static binary)"
+fi
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

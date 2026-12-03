@@ -145,6 +145,7 @@ static void cell_bind_or_link(const char *host, const char *inner) {
 #include "landlock.h"
 #include "cgroup.h"
 #include "audit.h"
+#include "doctor.h"
 
 /* ---- the child: pid 1 of the jail ------------------------------------ */
 

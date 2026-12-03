@@ -263,6 +263,27 @@ profiles are unverified territory. Full analysis: `spikes/nest/VERDICT.md`.
 | `--no-audit` | off | disable evidence for this run |
 | `--label TEXT` | unset | per-tenant attribution: recorded in both the run record and every egress record of the run — multi-team evidence attribution becomes a direct grep. Absent when unset; concurrent jails sharing one audit file stay separable |
 
+## `cell doctor` — why can't this host jail?
+
+One JSON object probing exactly what the multi-host matrix learned the hard
+way: the definitive test is attempting `unshare(CLONE_NEWUSER)` itself
+(errno distinguishes kernel-missing `EINVAL` from policy-blocked `EPERM`),
+the rest is hint-gathering — seccomp mode, the debian-family
+`unprivileged_userns_clone` sysctl, `max_user_namespaces`, docker detection.
+The verdict carries a `fix` field with the specific remediation:
+
+```
+$ cell doctor
+{"type":"doctor","verdict":"blocked","why":"a seccomp filter intercepts
+unshare — typical inside docker with the default profile",
+"fix":"docker: add --security-opt seccomp=unconfined --security-opt apparmor=unconfined", ...}
+```
+
+Verified accurate in the environments that motivated it: default docker
+reports `blocked` with the seccomp fix; the same container with the fix
+flags reports `ok`. Being JSON, an agent can self-remediate or escalate
+with the exact reason instead of a bare exit 91.
+
 ## Exit codes
 
 | code | meaning |
