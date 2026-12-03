@@ -41,6 +41,7 @@ static struct {
 	char rootdir[CELL_PATH]; /* staging dir, created pre-clone */
 	char audit_path[CELL_PATH]; /* "" = no audit record */
 	char statusfile_path[CELL_PATH]; /* "" = no synchronous status file */
+	char label[128]; /* "" = unattributed; per-tenant evidence attribution */
 	struct cell_bind binds[CELL_MAX_BINDS];
 	int nbinds;
 	char envs[CELL_MAX_ENVS][4096]; /* KEY=VALUE, putenv-owned */
@@ -77,6 +78,9 @@ static void cell_opt_audit(const char *s) {
 }
 static void cell_opt_statusfile(const char *s) {
 	snprintf(cell_cfg.statusfile_path, sizeof cell_cfg.statusfile_path, "%s", s);
+}
+static void cell_opt_label(const char *s) {
+	snprintf(cell_cfg.label, sizeof cell_cfg.label, "%s", s);
 }
 static void cell_opt_proxy_port(long n) { cell_cfg.proxy_port = (int)n; }
 

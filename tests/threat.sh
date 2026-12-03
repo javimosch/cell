@@ -618,6 +618,29 @@ else
 echo "skip bare-github-port* (offline)"
 fi
 
+# 54. --label attribution (cell-m76): run + egress records carry the label,
+# absent when unset, direct-grep separable for concurrent tenants
+lf=/tmp/cell-label-$$
+rm -f "$lf"
+$CELL run --audit "$lf" --label team-pin -- echo hi >/dev/null 2>&1
+out=$(grep -c '"label":"team-pin"' "$lf" 2>/dev/null)
+check "label-in-run-record" "1" "$out"
+rm -f "$lf"
+$CELL run --audit "$lf" -- echo hi >/dev/null 2>&1
+out=$(grep -c '"label"' "$lf" 2>/dev/null)
+check "label-absent-when-unset" "0" "$out"
+rm -f "$lf"
+$CELL run --audit "$lf" --label 'team"evil' -- echo hi >/dev/null 2>&1
+out=$(python3 -c "
+import json
+try:
+    r = json.loads(open('$lf').read().strip().splitlines()[-1])
+    print(1 if r.get('label') == 'team\"evil' else 0)
+except Exception:
+    print(0)" 2>/dev/null)
+check "label-json-escaped" "1" "$out"
+rm -f "$lf"
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

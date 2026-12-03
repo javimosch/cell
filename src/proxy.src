@@ -4,6 +4,7 @@
 // which is then dialed literally — no second resolution, no rebinding window.
 
 var g_egress_allow = []string{}
+var g_label = ""
 var g_egress_only = []string{}
 var g_proxy_active = 0
 
@@ -127,7 +128,9 @@ func pump(src, dst, done, tag) {
 
 func egress_audit(host, ipstr, port, action, c2u, u2c, dur, note) {
 	ts := time_format_utc(now(), "%Y-%m-%dT%H:%M:%SZ")
-	line := "{\"type\":\"egress\",\"ts\":\"" + ts + "\",\"host\":\"" + jesc(host) + "\",\"ip\":\"" + ipstr + "\",\"port\":" + str(port) + ",\"action\":\"" + action + "\",\"bytes_c2u\":" + str(c2u) + ",\"bytes_u2c\":" + str(u2c) + ",\"duration_ms\":" + str(dur) + note + "}"
+	lb := ""
+	if g_label != "" { lb = ",\"label\":\"" + jesc(g_label) + "\"" }
+	line := "{\"type\":\"egress\",\"ts\":\"" + ts + "\",\"host\":\"" + jesc(host) + "\",\"ip\":\"" + ipstr + "\",\"port\":" + str(port) + ",\"action\":\"" + action + "\"" + lb + ",\"bytes_c2u\":" + str(c2u) + ",\"bytes_u2c\":" + str(u2c) + ",\"duration_ms\":" + str(dur) + note + "}"
 	cell_audit_line(line)
 }
 

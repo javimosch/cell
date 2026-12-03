@@ -204,6 +204,14 @@ static void cell_audit_write(int cg, int landlock, int proc_state, long outcome,
 	n += snprintf(buf + n, (size_t)(cap - n), "\"cgroup\":\"%s\",\"landlock\":\"%s\",\"proc\":\"%s\",",
 		cgs, lls, proc_state == 2 ? "bound" : "fresh");
 
+	if (cell_cfg.label[0]) {
+		n += snprintf(buf + n, (size_t)(cap - n), "\"label\":\"");
+		long e = cell_jesc(buf + n, cap - n, cell_cfg.label);
+		if (e < 0) goto fail;
+		n += e;
+		n += snprintf(buf + n, (size_t)(cap - n), "\",");
+	}
+
 	char ph[24];
 	snprintf(ph, sizeof ph, "%016llx", cell_policy_hash());
 	n += snprintf(buf + n, (size_t)(cap - n), "\"policy\":\"%s\",\"duration_ms\":%ld,", ph, dur_ms);

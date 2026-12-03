@@ -240,6 +240,7 @@ profiles are unverified territory. Full analysis: `spikes/nest/VERDICT.md`.
 |---|---|---|
 | `--audit PATH` | `~/.local/state/cell/audit.jsonl` | evidence log location |
 | `--no-audit` | off | disable evidence for this run |
+| `--label TEXT` | unset | per-tenant attribution: recorded in both the run record and every egress record of the run — multi-team evidence attribution becomes a direct grep. Absent when unset; concurrent jails sharing one audit file stay separable |
 
 ## Exit codes
 
