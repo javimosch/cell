@@ -206,6 +206,7 @@ section{scroll-margin-top:80px}
     </div>
     <div class="cta rv">
       <a class="btn btn-p" href="/cell/quickstart">Get started →</a>
+      <a class="btn btn-l" href="/cell/demo">See the receipts</a>
       <a class="btn btn-l" href="https://github.com/javimosch/cell">View source</a>
     </div>
   </div>
@@ -419,7 +420,8 @@ section{scroll-margin-top:80px}
 '<span class="c"># jail anything, in one word</span>\n<span class="p">$</span> cell run -- python3 agent.py\n\n<span class="c"># — exits 0. no network, no host files,</span>\n<span class="c">#   no env tokens. evidence after.</span>\n<span class="o">{"type":"run","outcome":{"exit":0},</span>\n<span class="o"> "cgroup":"enforced","policy":"382f1453"}</span>',
 '<span class="c"># scope egress to exactly one service</span>\n<span class="p">$</span> cell run --net proxy --egress-only api.github.com:443 \\\n         -- curl -s https://evil.example\n\n<span class="o">{"type":"egress","host":"evil.example",</span>\n<span class="o"> "action":"deny-only"}</span>\n<span class="c"># every decision is a receipt</span>',
 '<span class="c"># the API key never exists inside the jail</span>\n<span class="p">$</span> cell run --net proxy --egress-only api.github.com:443 \\\n         --credential "api.github.com:Authorization=Bearer <span class="s">env:GH_TOKEN</span>" \\\n         -- python3 sync.py\n\n<span class="o">{"action":"allow-inject",</span>\n<span class="o"> "injected_header":"Authorization","port":443}</span>',
-'<span class="c"># can this host jail? asked, answered</span>\n<span class="p">$</span> cell doctor\n\n<span class="ok">{"verdict":"ok",</span>\n<span class="ok"> "why":"unprivileged user namespaces available"}</span>\n\n<span class="c"># — or the exact fix, when it cannot</span>'
+'<span class="c"># can this host jail? asked, answered</span>\n<span class="p">$</span> cell doctor\n\n<span class="ok">{"verdict":"ok",</span>\n<span class="ok"> "why":"unprivileged user namespaces available"}</span>\n\n<span class="c"># — or the exact fix, when it cannot</span>',
+'<span class="c"># receipts, not claims: the evidence is hash-chained</span>\n<span class="p">$</span> cell audit --verify\n\n<span class="ok">{"ok":true,"lines":847,"chained":847}</span>\n\n<span class="c"># edit one byte of history and verification</span>\n<span class="c"># breaks at exactly that line — <a href="demo.html">run the demo</a></span>'
   ];
   var reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   if(reduced){pre.innerHTML=scenes[0];return;}
