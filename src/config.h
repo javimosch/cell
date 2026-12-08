@@ -36,6 +36,7 @@ static struct {
 	int strict_writes; /* 1 = landlock write-area enforcement (opt-in) */
 	long pids_max;
 	long mem_max;
+	long tmp_mib; /* size of the jail's /tmp tmpfs; 0 = default 64 */
 	char hostname[256];
 	char hosts_file[CELL_PATH]; /* "" = none; lines appended to the jail's /etc/hosts */
 	char workdir[CELL_PATH];
@@ -68,6 +69,7 @@ static void cell_opt_cgroup(int on) { cell_cfg.cgroup = on; }
 static void cell_opt_strict_writes(int on) { cell_cfg.strict_writes = on; }
 static void cell_opt_pids(long n) { cell_cfg.pids_max = n; }
 static void cell_opt_mem(long n) { cell_cfg.mem_max = n; }
+static void cell_opt_tmp_mib(long n) { cell_cfg.tmp_mib = n; }
 static void cell_opt_hosts_file(const char *s) {
 	snprintf(cell_cfg.hosts_file, sizeof cell_cfg.hosts_file, "%s", s);
 }

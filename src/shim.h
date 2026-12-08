@@ -422,7 +422,10 @@ static int cell_child(void *unused) {
 		}
 	}
 	/* Writable scratch space, noexec + nodev. */
-	if (mount("tmpfs", CELL_INNER("/tmp"), "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=64m") != 0)
+	/* --tmp-mib: a bigger scratch /tmp (pages count against the jail's memory) */
+	char tmpopt[32];
+	snprintf(tmpopt, sizeof tmpopt, "size=%ldm", cell_cfg.tmp_mib > 0 ? cell_cfg.tmp_mib : 64L);
+	if (mount("tmpfs", CELL_INNER("/tmp"), "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, tmpopt) != 0)
 		cell_die(CELL_STAGE_ROOTFS, errno, "/tmp");
 	/* POSIX shared memory: plenty of legitimate payloads need it. */
 	cell_mkdir(CELL_INNER("/dev/shm"), 01777);
