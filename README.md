@@ -49,6 +49,22 @@ Flags: `--net none|host|proxy` · `--bind SRC:DST[:ro|rw]` · `--workdir PATH` �
 `--no-cgroup` · `--strict-writes` · `--no-seccomp` · `--egress-allow HOST` ·
 `--egress-only HOST` · `--proxy-port N` · `--audit PATH` · `--no-audit` · `--quiet`
 
+## Entering a running jail (`cell exec`)
+
+```sh
+cell run --hostname job -- ./long-task &      # $! is the jail
+cell exec $! -- sh -c 'ls /tmp; cat /proc/self/status'
+```
+
+- The command joins the jail's namespaces, its root, its cgroup and its
+  environment.
+- It gets `no_new_privs` and the seccomp blocklist, unless the jail was
+  started with `--no-seccomp`.
+- Its exit status passes through.
+- A jail started with `--strict-writes` is refused: landlock cannot be
+  applied to a process that enters from outside.
+- This is how colony implements `kubectl exec`.
+
 ## Mediated egress (`--net proxy`)
 
 The middle ground between no network and host network: the jail keeps its
@@ -121,6 +137,7 @@ product. cell shares the host's kernel; spore doesn't.
 ```
 ./build.sh          # needs machin >= 0.149 on PATH; produces build/cell
 ./tests/threat.sh   # 20 containment checks
+./tests/exec.sh     # cell exec: entering a running jail
 ```
 
 Source layout: `src/cell.src` (MFL CLI) + `src/shim.h` (the C syscall
