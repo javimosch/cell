@@ -37,6 +37,7 @@ static struct {
 	long pids_max;
 	long mem_max;
 	char hostname[256];
+	char hosts_file[CELL_PATH]; /* "" = none; lines appended to the jail's /etc/hosts */
 	char workdir[CELL_PATH];
 	char rootdir[CELL_PATH]; /* staging dir, created pre-clone */
 	char audit_path[CELL_PATH]; /* "" = no audit record */
@@ -67,6 +68,9 @@ static void cell_opt_cgroup(int on) { cell_cfg.cgroup = on; }
 static void cell_opt_strict_writes(int on) { cell_cfg.strict_writes = on; }
 static void cell_opt_pids(long n) { cell_cfg.pids_max = n; }
 static void cell_opt_mem(long n) { cell_cfg.mem_max = n; }
+static void cell_opt_hosts_file(const char *s) {
+	snprintf(cell_cfg.hosts_file, sizeof cell_cfg.hosts_file, "%s", s);
+}
 static void cell_opt_hostname(const char *s) {
 	snprintf(cell_cfg.hostname, sizeof cell_cfg.hostname, "%s", s);
 }

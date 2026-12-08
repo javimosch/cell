@@ -337,9 +337,40 @@ static int cell_child(void *unused) {
 	   synthetic defaults. systemd-resolved symlinks resolve through mount(2)
 	   and the loopback stub at 127.0.0.53 is reachable because host mode
 	   shares loopback too. */
-	if (cell_cfg.net == 1) {
+	if (cell_cfg.net == 1 && !cell_cfg.hosts_file[0]) {
 		if (lstat("/etc/hosts", &st) == 0)
 			cell_bind("/etc/hosts", CELL_INNER("/etc/hosts"), 0);
+	}
+	/* --hosts-file: extra names for the payload (an orchestrator's service
+	   names). The jail gets its own /etc/hosts, a plain file: the base entries
+	   (the host's file in host-net mode, the synthetic localhost lines
+	   otherwise) followed by the given file. Read here, pre-pivot, from the
+	   host path; capped at 64 KiB in total. */
+	if (cell_cfg.hosts_file[0]) {
+		static char hb[65536];
+		size_t n = 0;
+		const char *srcs[2] = { cell_cfg.net == 1 ? "/etc/hosts" : 0, cell_cfg.hosts_file };
+		if (!srcs[0]) {
+			const char *d = "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n";
+			n = strlen(d);
+			memcpy(hb, d, n);
+		}
+		for (int k = 0; k < 2; k++) {
+			if (!srcs[k]) continue;
+			int fd = open(srcs[k], O_RDONLY | O_CLOEXEC);
+			if (fd < 0) {
+				if (k == 1) cell_die(CELL_STAGE_ROOTFS, errno, srcs[k]);
+				continue;
+			}
+			ssize_t r;
+			while (n < sizeof hb - 2 && (r = read(fd, hb + n, sizeof hb - 2 - n)) > 0) n += (size_t)r;
+			close(fd);
+			if (n > 0 && hb[n - 1] != '\n') hb[n++] = '\n';
+		}
+		hb[n] = 0;
+		cell_write_file(CELL_INNER("/etc/hosts"), hb);
+	}
+	if (cell_cfg.net == 1) {
 		if (lstat("/etc/resolv.conf", &st) == 0) {
 			int fd = open(CELL_INNER("/etc/resolv.conf"), O_WRONLY | O_CREAT | O_EXCL, 0644);
 			if (fd >= 0) close(fd);

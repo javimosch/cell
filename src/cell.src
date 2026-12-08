@@ -1,4 +1,4 @@
-extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_opt_statusfile(string) i32 fn cell_opt_label(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_spawn() i64 fn cell_wait() i64 fn cell_proxy_fd() i32 fn cell_lookup_ipv4(string) i64 fn cell_audit_line(string) i32 fn cell_opt_proxy_port(i64) i32 fn cell_add_rinject(i64) i32 fn cell_rinject_fd(i64) i32 fn cell_dns_fd() i32 fn cell_dns_policy_entry(string) i32 fn cell_dns_begin(i64) i32 fn cell_doctor() i32 fn cell_audit_verify(string) i32 fn cell_update_run(i32) i32 }
+extern "cell" { header "shim.h" fn cell_reset() i32 fn cell_opt_net(i32) i32 fn cell_opt_seccomp(i32) i32 fn cell_opt_quiet(i32) i32 fn cell_opt_cgroup(i32) i32 fn cell_opt_strict_writes(i32) i32 fn cell_opt_pids(i64) i32 fn cell_opt_mem(i64) i32 fn cell_opt_hostname(string) i32 fn cell_opt_hosts_file(string) i32 fn cell_opt_workdir(string) i32 fn cell_opt_audit(string) i32 fn cell_opt_statusfile(string) i32 fn cell_opt_label(string) i32 fn cell_add_bind(string, string, i32) i32 fn cell_add_env(string) i32 fn cell_add_arg(string) i32 fn cell_spawn() i64 fn cell_wait() i64 fn cell_proxy_fd() i32 fn cell_lookup_ipv4(string) i64 fn cell_audit_line(string) i32 fn cell_opt_proxy_port(i64) i32 fn cell_add_rinject(i64) i32 fn cell_rinject_fd(i64) i32 fn cell_dns_fd() i32 fn cell_dns_policy_entry(string) i32 fn cell_dns_begin(i64) i32 fn cell_doctor() i32 fn cell_audit_verify(string) i32 fn cell_update_run(i32) i32 }
 
 func version() (s) { s = "1.0.0" }
 
@@ -32,6 +32,7 @@ func usage() {
 	eprintln("  --env KEY             pass host env var KEY into the jail")
 	eprintln("  --env-set KEY=VALUE   set an env var inside the jail")
 	eprintln("  --hostname NAME       uts namespace hostname (default cell)")
+	eprintln("  --hosts-file PATH     append PATH's lines to the jail's /etc/hosts (also with --net host)")
 	eprintln("  --pids N              cgroup pids.max (default 512, 0 disables)")
 	eprintln("  --mem SIZE            cgroup memory cap, bytes or K/M/G suffix (default none)")
 	eprintln("  --no-cgroup           no cgroup resource limits")
@@ -56,7 +57,7 @@ func usage() {
 }
 
 func help_json() {
-	println("{\"version\":\"" + version() + "\",\"output\":\"jsonl-audit\",\"commands\":{\"run\":{\"args\":[\"cmd [args...]\"],\"flags\":[\"--net none|host|proxy\",\"--bind SRC:DST[:ro|rw]\",\"--workdir PATH\",\"--env KEY\",\"--env-set KEY=VALUE\",\"--hostname NAME\",\"--pids N\",\"--mem SIZE\",\"--no-cgroup\",\"--strict-writes\",\"--no-seccomp\",\"--egress-allow HOST\",\"--egress-only HOST\",\"--credential HOST:HEADER=env:VAR\",\"--proxy-port N\",\"--audit PATH\",\"--no-audit\",\"--status-file PATH\",\"--label TEXT\",\"--ssh-agent\",\"--quiet\",\"--reverse-inject PORT=HOST:HEADER=env:VAR\",\"--profile NAME\"],\"auth\":false},\"audit\":{\"args\":[],\"flags\":[\"--last N\",\"--file PATH\",\"--verify\"],\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"]},\"auth\":false},\"doctor\":{\"args\":[],\"flags\":[],\"auth\":false},\"feedback\":{\"args\":[\"message\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context TEXT\"],\"auth\":false},\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}},\"exit_codes\":{\"0\":\"payload exit status (0-127 passthrough)\",\"80\":\"usage error — fix arguments\",\"91\":\"namespace/uid-map failure (userns unavailable?)\",\"92\":\"rootfs assembly failure\",\"93\":\"bind failure\",\"94\":\"pivot_root/seccomp failure\",\"95\":\"exec failure — command not found in jail\",\"110\":\"internal error\"},\"status_file\":\"--status-file PATH writes one JSON object synchronously before cell exits, atomically (tmp+rename): {v,outcome,exit_code?,signal?,stage?,duration_ms} — outcome is exit|signaled|setup_failure|internal. Payload exit statuses pass through 0-127 and collide with cell-reserved 80/91-95/110, so wrappers branching on semantic codes MUST read the file, not $?. Absent file + exit 80 means a usage error (parsing failed before spawn)\",\"env\":[\"XDG_STATE_HOME\",\"FEEDBACK_RELAY\",\"TMPDIR\"],\"audit_log\":\"one JSON object per line; fields ts,v,pid,argv,cwd,net,binds,env_keys,pids_max,mem_max,seccomp,strict_writes,cgroup,landlock,proc,policy,duration_ms,outcome\",\"see_also\":\"docs/design.md\"}")
+	println("{\"version\":\"" + version() + "\",\"output\":\"jsonl-audit\",\"commands\":{\"run\":{\"args\":[\"cmd [args...]\"],\"flags\":[\"--net none|host|proxy\",\"--bind SRC:DST[:ro|rw]\",\"--workdir PATH\",\"--env KEY\",\"--env-set KEY=VALUE\",\"--hostname NAME\",\"--hosts-file PATH\",\"--pids N\",\"--mem SIZE\",\"--no-cgroup\",\"--strict-writes\",\"--no-seccomp\",\"--egress-allow HOST\",\"--egress-only HOST\",\"--credential HOST:HEADER=env:VAR\",\"--proxy-port N\",\"--audit PATH\",\"--no-audit\",\"--status-file PATH\",\"--label TEXT\",\"--ssh-agent\",\"--quiet\",\"--reverse-inject PORT=HOST:HEADER=env:VAR\",\"--profile NAME\"],\"auth\":false},\"audit\":{\"args\":[],\"flags\":[\"--last N\",\"--file PATH\",\"--verify\"],\"update\":{\"args\":[],\"flags\":[\"--check\",\"--force\"]},\"auth\":false},\"doctor\":{\"args\":[],\"flags\":[],\"auth\":false},\"feedback\":{\"args\":[\"message\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context TEXT\"],\"auth\":false},\"guide\":{\"args\":[],\"flags\":[\"--human\"],\"auth\":false},\"version\":{\"args\":[],\"flags\":[\"--json\"],\"auth\":false}},\"exit_codes\":{\"0\":\"payload exit status (0-127 passthrough)\",\"80\":\"usage error — fix arguments\",\"91\":\"namespace/uid-map failure (userns unavailable?)\",\"92\":\"rootfs assembly failure\",\"93\":\"bind failure\",\"94\":\"pivot_root/seccomp failure\",\"95\":\"exec failure — command not found in jail\",\"110\":\"internal error\"},\"status_file\":\"--status-file PATH writes one JSON object synchronously before cell exits, atomically (tmp+rename): {v,outcome,exit_code?,signal?,stage?,duration_ms} — outcome is exit|signaled|setup_failure|internal. Payload exit statuses pass through 0-127 and collide with cell-reserved 80/91-95/110, so wrappers branching on semantic codes MUST read the file, not $?. Absent file + exit 80 means a usage error (parsing failed before spawn)\",\"env\":[\"XDG_STATE_HOME\",\"FEEDBACK_RELAY\",\"TMPDIR\"],\"audit_log\":\"one JSON object per line; fields ts,v,pid,argv,cwd,net,binds,env_keys,pids_max,mem_max,seccomp,strict_writes,cgroup,landlock,proc,policy,duration_ms,outcome\",\"see_also\":\"docs/design.md\"}")
 }
 
 
@@ -125,7 +126,7 @@ func profile_name_ok(name) (ok) {
 
 func prof_flag_value(flag) (ok) {
 	ok = 0
-	if flag == "--net" || flag == "--bind" || flag == "--workdir" || flag == "--env" || flag == "--env-set" || flag == "--hostname" || flag == "--pids" || flag == "--mem" || flag == "--egress-allow" || flag == "--egress-only" || flag == "--credential" || flag == "--reverse-inject" || flag == "--proxy-port" || flag == "--audit" || flag == "--status-file" || flag == "--label" { ok = 1 }
+	if flag == "--net" || flag == "--bind" || flag == "--workdir" || flag == "--env" || flag == "--env-set" || flag == "--hostname" || flag == "--hosts-file" || flag == "--pids" || flag == "--mem" || flag == "--egress-allow" || flag == "--egress-only" || flag == "--credential" || flag == "--reverse-inject" || flag == "--proxy-port" || flag == "--audit" || flag == "--status-file" || flag == "--label" { ok = 1 }
 }
 
 func prof_flag_bool(flag) (ok) {
@@ -383,6 +384,10 @@ func main() {
 		else if a == "--env-set" && i + 1 < len(argv) {
 			i = i + 1
 			cell_add_env(argv[i])
+		}
+		else if a == "--hosts-file" && i + 1 < len(argv) {
+			i = i + 1
+			cell_opt_hosts_file(argv[i])
 		}
 		else if a == "--hostname" && i + 1 < len(argv) {
 			i = i + 1
