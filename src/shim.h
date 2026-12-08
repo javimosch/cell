@@ -427,6 +427,15 @@ static int cell_child(void *unused) {
 	snprintf(tmpopt, sizeof tmpopt, "size=%ldm", cell_cfg.tmp_mib > 0 ? cell_cfg.tmp_mib : 64L);
 	if (mount("tmpfs", CELL_INNER("/tmp"), "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, tmpopt) != 0)
 		cell_die(CELL_STAGE_ROOTFS, errno, "/tmp");
+	/* Pseudo-terminals: a private devpts instance (newinstance), so ptys made
+	   in the jail are the jail's own and the host's /dev/pts stays out of
+	   reach. Needed by `cell exec` with a TTY (script(1)) and by anything that
+	   opens /dev/ptmx. Best effort: a kernel that refuses leaves no ptys. */
+	cell_mkdir(CELL_INNER("/dev/pts"), 0755);
+	if (mount("devpts", CELL_INNER("/dev/pts"), "devpts", MS_NOSUID | MS_NOEXEC, "newinstance,ptmxmode=0666,mode=0620") == 0) {
+		if (symlink("pts/ptmx", CELL_INNER("/dev/ptmx")) != 0 && errno != EEXIST) { /* no ptys, not fatal */ }
+	}
+
 	/* POSIX shared memory: plenty of legitimate payloads need it. */
 	cell_mkdir(CELL_INNER("/dev/shm"), 01777);
 	if (mount("tmpfs", CELL_INNER("/dev/shm"), "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=64m,mode=1777") != 0)

@@ -33,6 +33,8 @@ else
   echo "skip memory cap: cgroups are not delegated here"
 fi
 kill $L 2>/dev/null
+o=$($CELL exec $J -- script -qfec 'tty; ls /dev/pts | grep -c "^[0-9]"' /dev/null </dev/null | tr -d '\r')
+[ "$(echo "$o" | head -1)" = /dev/pts/0 ] && [ "$(echo "$o" | tail -1)" = 1 ] && ok "a pty can be made in the jail, from its own devpts (host terminals not visible)" || ko "pty: $o"
 $CELL exec $J -- sh -c 'exit 7'; [ $? = 7 ] && ok "exit code passes through" || ko "exit code"
 $CELL exec $J -- /no/such >/dev/null 2>&1; [ $? = 127 ] && ok "missing command: 127" || ko "127"
 $CELL exec $$ -- true >/dev/null 2>&1; [ $? = 92 ] && ok "a process that is not a jail: refused (92)" || ko "non-jail"
