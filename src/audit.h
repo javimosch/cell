@@ -62,6 +62,11 @@ static unsigned long long cell_policy_hash(void) {
 		cell_cfg.net, cell_cfg.seccomp, cell_cfg.cgroup, cell_cfg.strict_writes,
 		cell_cfg.pids_max, cell_cfg.mem_max, cell_cfg.hostname, cell_cfg.workdir);
 	h = cell_fnv1a(canon, h);
+	if (cell_cfg.cpu_milli > 0) {
+		/* only when set, so existing policy hashes stay the same */
+		snprintf(canon, sizeof canon, "cpu=%ld;", cell_cfg.cpu_milli);
+		h = cell_fnv1a(canon, h);
+	}
 	for (int k = 0; k < cell_cfg.nbinds; k++) {
 		struct cell_bind *b = &cell_cfg.binds[k];
 		snprintf(canon, sizeof canon, "b=%s>%s:%d;", b->src, b->dst, b->rw);
@@ -286,10 +291,10 @@ static void cell_audit_write(int cg, int landlock, int proc_state, long outcome,
 	n += snprintf(buf + n, (size_t)(cap - n), "],");
 
 	n += snprintf(buf + n, (size_t)(cap - n),
-		"\"cwd\":\"%s\",\"net\":\"%s\",\"pids_max\":%ld,\"mem_max\":%ld,"
+		"\"cwd\":\"%s\",\"net\":\"%s\",\"pids_max\":%ld,\"mem_max\":%ld,\"cpu_milli\":%ld,"
 		"\"seccomp\":%s,\"strict_writes\":%s,",
 		cell_cfg.workdir, cell_cfg.net == 2 ? "proxy" : cell_cfg.net ? "host" : "none",
-		cell_cfg.pids_max, cell_cfg.mem_max,
+		cell_cfg.pids_max, cell_cfg.mem_max, cell_cfg.cpu_milli,
 		cell_cfg.seccomp ? "true" : "false",
 		cell_cfg.strict_writes ? "true" : "false");
 
@@ -331,6 +336,7 @@ static void cell_audit_write(int cg, int landlock, int proc_state, long outcome,
 		int want = 0;
 		if (cell_cfg.pids_max > 0) want |= CELL_CG_PIDS;
 		if (cell_cfg.mem_max > 0) want |= CELL_CG_MEM;
+		if (cell_cfg.cpu_milli > 0) want |= CELL_CG_CPU;
 		cgs = ((cg & want) == want) ? "enforced" : "partial";
 	}
 	const char *lls = landlock == 1 ? "applied" : landlock == 2 ? "unavailable" : "off";

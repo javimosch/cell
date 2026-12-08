@@ -96,7 +96,7 @@ static long cell_spawn(void) {
 
 	cell_enforced = CELL_CG_NONE;
 	if (cell_cfg.cgroup)
-		cell_enforced = cell_cgroup_setup(pid, cell_cfg.pids_max, cell_cfg.mem_max, cell_cfg.quiet);
+		cell_enforced = cell_cgroup_setup(pid, cell_cfg.pids_max, cell_cfg.mem_max, cell_cfg.cpu_milli, cell_cfg.quiet);
 
 	cell_mapfail = 0;
 	char p[128];

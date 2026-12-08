@@ -11,6 +11,7 @@
 #define CELL_CG_NONE 0
 #define CELL_CG_PIDS 1
 #define CELL_CG_MEM 2
+#define CELL_CG_CPU 4
 
 static char cell_cg_leaf[CELL_PATH]; /* host path of the created leaf, "" if none */
 
@@ -26,9 +27,9 @@ static int cell_cg_write(const char *leaf, const char *file, const char *val) {
 
 /* Create the leaf and apply the limits before the child starts. Returns the
    CELL_CG_* bitmask of what is actually enforced. */
-static int cell_cgroup_setup(pid_t child, long pids_max, long mem_max, int quiet) {
+static int cell_cgroup_setup(pid_t child, long pids_max, long mem_max, long cpu_milli, int quiet) {
 	cell_cg_leaf[0] = 0;
-	if (pids_max <= 0 && mem_max <= 0) return CELL_CG_NONE;
+	if (pids_max <= 0 && mem_max <= 0 && cpu_milli <= 0) return CELL_CG_NONE;
 
 	char cand[4][CELL_PATH];
 	int n = 0;
@@ -69,7 +70,7 @@ static int cell_cgroup_setup(pid_t child, long pids_max, long mem_max, int quiet
 			snprintf(sc, sizeof sc, "%s/cgroup.subtree_control", parent);
 			int fd = open(sc, O_WRONLY);
 			if (fd >= 0) {
-				const char *en = "+pids +memory";
+				const char *en = cpu_milli > 0 ? "+pids +memory +cpu" : "+pids +memory";
 				if (write(fd, en, strlen(en)) < 0) { /* already enabled or denied */ }
 				close(fd);
 			}
@@ -93,6 +94,13 @@ static int cell_cgroup_setup(pid_t child, long pids_max, long mem_max, int quiet
 		}
 		if (ok) enforced |= CELL_CG_MEM;
 		else if (!quiet) fprintf(stderr, "cell: warning: memory controller unavailable — no memory cap\n");
+	}
+
+	if (cpu_milli > 0) {
+		/* quota per 100 ms period: 500 millicores = 50000 us */
+		snprintf(val, sizeof val, "%ld 100000", cpu_milli * 100);
+		if (cell_cg_write(leaf, "cpu.max", val) == 0) enforced |= CELL_CG_CPU;
+		else if (!quiet) fprintf(stderr, "cell: warning: cpu controller unavailable (not delegated to this user) — no cpu cap\n");
 	}
 
 	/* The child and everything it spawns belong to the leaf. Writing before

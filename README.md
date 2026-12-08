@@ -29,7 +29,7 @@ a Docker container 300 ms–1 s.
 | ipc/uts/cgroup | fresh namespaces; hostname set inside |
 | fd hygiene | inherited host fds are closed with close_range before exec — the payload gets exactly 0/1/2 |
 | privileges | no_new_privs, uid 0 inside mapped to the unprivileged host user outside |
-| resources | cgroup v2 best-effort: `pids.max` default 512, optional memory cap (with swap closed off — `memory.max` alone just swaps) |
+| resources | cgroup v2 best-effort: `pids.max` default 512, optional memory cap (with swap closed off — `memory.max` alone just swaps), optional cpu cap (`--cpu`, needs the cpu controller delegated to the user; otherwise a warning and the audit says `partial`) |
 | signals | terminal-true forwarding to the payload's process group, grace then SIGKILL; payload's own traps work; orphans die with the jail (pid-ns semantics) and the jail dies with the parent (pdeathsig) |
 | signal hygiene | payload starts with all dispositions reset to default — ignored-signal inheritance cannot break trap handling |
 | write control | opt-in `--strict-writes` landlock layer: writes only in scratch areas + rw binds |
@@ -45,7 +45,7 @@ cell run --hostname builder -- bash
 ```
 
 Flags: `--net none|host|proxy` · `--bind SRC:DST[:ro|rw]` · `--workdir PATH` ·
-`--env KEY` · `--env-set KEY=VALUE` · `--hostname NAME` · `--pids N` · `--mem SIZE` ·
+`--env KEY` · `--env-set KEY=VALUE` · `--hostname NAME` · `--pids N` · `--mem SIZE` · `--cpu N` ·
 `--no-cgroup` · `--strict-writes` · `--no-seccomp` · `--egress-allow HOST` ·
 `--egress-only HOST` · `--proxy-port N` · `--audit PATH` · `--no-audit` · `--quiet`
 

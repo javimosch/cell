@@ -55,6 +55,7 @@ localhost entries exists in every mode.
 | flag | default | meaning |
 |---|---|---|
 | `--pids N` | `512` | cgroup v2 pids cap (best effort — depends on host delegation) |
+| `--cpu N` | none | cpu cap in cores (`0.5`, `2` or `500m`), as `cpu.max` per 100 ms. Needs the cpu controller delegated to your user (often only `memory pids` are): without it cell warns and the audit's `cgroup` reads `partial` or `unavailable` |
 | `--mem SIZE` | none | memory cap; sets swap to zero too, because `memory.max` alone reclaims into swap instead of killing |
 | `--no-cgroup` | — | skip resource limits entirely |
 
