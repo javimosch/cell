@@ -404,6 +404,10 @@ cell exits:
 | `setup_failure` | the jail itself failed before exec | `stage` (1-5) |
 | `internal` | unexpected reap state | — |
 
+Any outcome also carries `"oom": true` when `--mem` is enforced by a cgroup
+and the kernel killed a process of the cell for it. Without the field there was
+no such kill (a bare signal 9 does not say which).
+
 File absent + exit 80 means a usage error (arguments failed to parse before
 any spawn). One kernel-semantics note: a payload running as pid 1 of its
 namespace cannot be killed by signals sent from *inside* the jail — including

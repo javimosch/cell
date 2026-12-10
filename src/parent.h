@@ -176,6 +176,7 @@ static long cell_wait(void) {
 	ssize_t en = read(cell_errpipe[0], errbuf, sizeof errbuf - 1);
 	close(cell_errpipe[0]);
 	rmdir(cell_cfg.rootdir);
+	int oom_killed = cell_cgroup_oom();
 	cell_cgroup_cleanup();
 	cell_host_child = 0;
 
@@ -241,6 +242,11 @@ static long cell_wait(void) {
 				sn = snprintf(sbuf, sizeof sbuf,
 					"{\"v\":1,\"outcome\":\"exit\",\"exit_code\":%ld,\"duration_ms\":%ld}\n",
 					outcome, dur_ms);
+			/* "oom": true, added only when the memory cap killed something
+			   (a bare signal 9 cannot say that) */
+			if (oom_killed && sn > 2 && sn + 12 < (int)sizeof sbuf)
+				sn = sn - 2 + snprintf(sbuf + sn - 2, sizeof sbuf - (size_t)(sn - 2),
+					",\"oom\":true}\n");
 			if (write(sfd, sbuf, (size_t)sn) == sn)
 				rename(tmp, cell_cfg.statusfile_path);
 			close(sfd);

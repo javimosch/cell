@@ -118,6 +118,22 @@ static int cell_cgroup_setup(pid_t child, long pids_max, long mem_max, long cpu_
 	return enforced;
 }
 
+/* Did the kernel kill anything in this cell for memory? Read before cleanup:
+   the counter goes away with the leaf. 0 when there is no leaf. */
+static int cell_cgroup_oom(void) {
+	if (!cell_cg_leaf[0]) return 0;
+	char path[CELL_PATH + 32], buf[512];
+	snprintf(path, sizeof path, "%s/memory.events", cell_cg_leaf);
+	int fd = open(path, O_RDONLY);
+	if (fd < 0) return 0;
+	ssize_t n = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	if (n <= 0) return 0;
+	buf[n] = 0;
+	const char *p = strstr(buf, "\noom_kill ");
+	return p && atol(p + 10) > 0;
+}
+
 /* Best-effort removal. Dying processes can hold the leaf briefly, so retry. */
 static void cell_cgroup_cleanup(void) {
 	if (!cell_cg_leaf[0]) return;

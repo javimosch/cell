@@ -518,6 +518,19 @@ $CELL run --status-file "$sf" --bind /nonexistent-src-zzz:/work -- echo hi 2>/de
 out=$(grep -c '"stage":3' "$sf" 2>/dev/null)
 check "statusfile-bindfail-stage3" "1" "$out"
 
+# "oom" says the memory cap killed something; absent otherwise. Skipped where
+# no cgroup cap is enforced (the allocator is then not killed with 137).
+rm -f "$sf"
+$CELL run --mem 32M --status-file "$sf" -- sh -c 'x=a; while [ ${#x} -lt 200000000 ]; do x=$x$x$x$x; done' >/dev/null 2>&1
+if [ $? = 137 ]; then
+check "statusfile-oom-flag" "1" "$(grep -c '"oom":true' "$sf" 2>/dev/null)"
+else
+echo "skip statusfile-oom-flag (no memory cap here)"
+fi
+rm -f "$sf"
+$CELL run --mem 32M --status-file "$sf" -- sh -c 'exit 7' 2>/dev/null
+check "statusfile-no-oom-flag" "0" "$(grep -c '"oom"' "$sf" 2>/dev/null)"
+
 # signaled payload: genuine synchronous fault (pid-1 namespace protection
 # does not apply to kernel-generated faults)
 if command -v gcc >/dev/null 2>&1; then
